@@ -50,6 +50,11 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }).then(r => r.json()),
 
+  getAnalytics: (token: string) =>
+    fetch(`${API_BASE}/analytics`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }).then(r => r.json()),
+
   getRecommendation: (token: string, emergencyId: string) =>
     fetch(`${API_BASE}/dispatch/recommend/${emergencyId}`, {
       headers: { Authorization: `Bearer ${token}` },

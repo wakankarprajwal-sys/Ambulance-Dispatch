@@ -10,6 +10,7 @@ import {
   XCircle,
   Truck,
   Building2,
+  BarChart3,
 } from 'lucide-react';
 
 export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void; user: any }> = ({
@@ -21,12 +22,13 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [ambulances, setAmbulances] = useState<any[]>([]);
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
+  const [analyticsData, setAnalyticsData] = useState<any | null>(null);
   const [selectedEmergency, setSelectedEmergency] = useState<any | null>(null);
   const [recommendation, setRecommendation] = useState<any | null>(null);
   const [loadingRec, setLoadingRec] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
   const [filter, setFilter] = useState<'pending' | 'active' | 'all'>('pending');
-  const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals'>('dispatch');
+  const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'analytics'>('dispatch');
 
   // Cancel dialog state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -42,16 +44,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   const refreshData = async () => {
     try {
-      const [emg, amb, hosp, st] = await Promise.all([
+      const [emg, amb, hosp, st, an] = await Promise.all([
         api.getEmergencies(token, filter),
         api.getAmbulances(token),
         api.getHospitals(token),
         api.getStats(token),
+        api.getAnalytics(token),
       ]);
       setEmergencies(emg || []);
       setAmbulances(amb || []);
       setHospitals(hosp || []);
       setStats(st || null);
+      setAnalyticsData(an || null);
     } catch (err) {
       console.error(err);
     }
@@ -177,6 +181,12 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             className={`px-3 py-1.5 rounded flex items-center gap-1 transition ${activeTab === 'hospitals' ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-white'}`}
           >
             <Building2 className="w-3.5 h-3.5" /> Hospital Beds
+          </button>
+          <button
+            onClick={() => setActiveTab('analytics')}
+            className={`px-3 py-1.5 rounded flex items-center gap-1 transition ${activeTab === 'analytics' ? 'bg-red-600 text-white' : 'text-slate-400 hover:text-white'}`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> Analytics & Logs
           </button>
         </div>
 
@@ -572,6 +582,132 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   </div>
                 </div>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: System Analytics & Audit Logs */}
+      {activeTab === 'analytics' && (
+        <div className="p-4 flex-1 space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Severity Breakdown */}
+            <div className="bg-white p-4 rounded-lg border shadow-sm space-y-2 text-xs">
+              <h3 className="font-bold text-gray-900 border-b pb-2 flex items-center gap-1.5">
+                <BarChart3 className="w-4 h-4 text-red-600" /> Triage Severity Distribution
+              </h3>
+              <div className="space-y-1.5 pt-1">
+                {analyticsData?.severity_breakdown?.map((item: any, i: number) => (
+                  <div key={i} className="flex justify-between p-2 rounded bg-gray-50 border">
+                    <span className="font-semibold text-gray-700">{item.severity}</span>
+                    <span className="font-bold bg-red-100 text-red-700 px-2 py-0.5 rounded">
+                      {item.count} cases
+                    </span>
+                  </div>
+                )) || <div className="text-gray-400">No data</div>}
+              </div>
+            </div>
+
+            {/* Type Breakdown */}
+            <div className="bg-white p-4 rounded-lg border shadow-sm space-y-2 text-xs">
+              <h3 className="font-bold text-gray-900 border-b pb-2 flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-blue-600" /> Emergency Categories
+              </h3>
+              <div className="space-y-1.5 pt-1">
+                {analyticsData?.type_breakdown?.map((item: any, i: number) => (
+                  <div key={i} className="flex justify-between p-2 rounded bg-gray-50 border">
+                    <span className="font-semibold text-gray-700">{item.emergency_type}</span>
+                    <span className="font-bold bg-blue-100 text-blue-700 px-2 py-0.5 rounded">
+                      {item.count} cases
+                    </span>
+                  </div>
+                )) || <div className="text-gray-400">No data</div>}
+              </div>
+            </div>
+
+            {/* Status Breakdown */}
+            <div className="bg-white p-4 rounded-lg border shadow-sm space-y-2 text-xs">
+              <h3 className="font-bold text-gray-900 border-b pb-2 flex items-center gap-1.5">
+                <CheckCircle className="w-4 h-4 text-green-600" /> Lifecycle Status Breakdown
+              </h3>
+              <div className="space-y-1.5 pt-1">
+                {analyticsData?.status_breakdown?.map((item: any, i: number) => (
+                  <div key={i} className="flex justify-between p-2 rounded bg-gray-50 border">
+                    <span className="font-semibold text-gray-700">{item.status}</span>
+                    <span className="font-bold bg-green-100 text-green-700 px-2 py-0.5 rounded">
+                      {item.count}
+                    </span>
+                  </div>
+                )) || <div className="text-gray-400">No data</div>}
+              </div>
+            </div>
+          </div>
+
+          {/* Audit Logs Table */}
+          <div className="bg-white rounded-lg border shadow-sm p-4 space-y-3">
+            <h3 className="font-bold text-sm text-gray-900 border-b pb-2">
+              Chronological Audit Trail (Doubly Linked List + SQLite Log)
+            </h3>
+            <div className="overflow-x-auto max-h-60 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b">
+                  <tr>
+                    <th className="p-2.5">Timestamp</th>
+                    <th className="p-2.5">Incident ID</th>
+                    <th className="p-2.5">Action Executed</th>
+                    <th className="p-2.5">Staff / Operator</th>
+                    <th className="p-2.5">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y text-gray-700">
+                  {analyticsData?.recent_audits?.map((log: any, idx: number) => (
+                    <tr key={idx} className="hover:bg-gray-50">
+                      <td className="p-2.5 text-gray-500 font-mono text-[11px]">{log.timestamp}</td>
+                      <td className="p-2.5 font-bold text-gray-900">{log.emergency_id || 'SYSTEM'}</td>
+                      <td className="p-2.5">
+                        <span className="bg-slate-100 text-slate-800 px-2 py-0.5 rounded font-bold text-[10px]">
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="p-2.5 font-medium">{log.performed_by || 'Auto'}</td>
+                      <td className="p-2.5 text-gray-600 max-w-sm truncate">{log.details}</td>
+                    </tr>
+                  )) || <tr><td colSpan={5} className="p-3 text-center text-gray-400">No logs yet</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Completed Trips History */}
+          <div className="bg-white rounded-lg border shadow-sm p-4 space-y-3">
+            <h3 className="font-bold text-sm text-gray-900 border-b pb-2">
+              Completed Trips & Response Performance History
+            </h3>
+            <div className="overflow-x-auto max-h-60 overflow-y-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b">
+                  <tr>
+                    <th className="p-2.5">Incident Code</th>
+                    <th className="p-2.5">Patient</th>
+                    <th className="p-2.5">Unit</th>
+                    <th className="p-2.5">Simulated ETA</th>
+                    <th className="p-2.5">Road Distance</th>
+                    <th className="p-2.5">Completed At</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y text-gray-700">
+                  {analyticsData?.completed_trips?.map((trip: any, idx: number) => (
+                    <tr key={idx} className="hover:bg-gray-50">
+                      <td className="p-2.5 font-bold text-gray-900">{trip.emergency_id}</td>
+                      <td className="p-2.5">{trip.patient_name || 'Anonymous'} ({trip.emergency_type})</td>
+                      <td className="p-2.5 font-bold text-blue-700">{trip.ambulance_id}</td>
+                      <td className="p-2.5">{trip.eta_minutes} mins</td>
+                      <td className="p-2.5">{trip.distance_km} km</td>
+                      <td className="p-2.5 text-gray-500 font-mono text-[11px]">{trip.completed_at}</td>
+                    </tr>
+                  )) || <tr><td colSpan={6} className="p-3 text-center text-gray-400">No completed trips yet</td></tr>}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

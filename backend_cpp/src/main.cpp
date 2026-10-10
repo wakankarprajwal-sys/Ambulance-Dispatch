@@ -677,6 +677,44 @@ int main() {
     });
 
     // =========================================================================
+    //  ANALYTICS & AUDIT LOGS  GET /api/analytics
+    // =========================================================================
+    svr.Get("/api/analytics", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        json payload;
+        payload["stats"] = db.getSystemStats();
+        payload["stats"]["graphNodes"] = (int)ems.getGraph().nodeCount();
+        payload["stats"]["graphEdges"] = (int)ems.getGraph().edgeCount();
+
+        // Breakdown by severity
+        payload["severity_breakdown"] = db.query(
+            "SELECT severity, COUNT(*) as count FROM emergency_requests GROUP BY severity;");
+
+        // Breakdown by emergency type
+        payload["type_breakdown"] = db.query(
+            "SELECT emergency_type, COUNT(*) as count FROM emergency_requests GROUP BY emergency_type;");
+
+        // Breakdown by status
+        payload["status_breakdown"] = db.query(
+            "SELECT status, COUNT(*) as count FROM emergency_requests GROUP BY status;");
+
+        // Recent audit logs
+        payload["recent_audits"] = db.query(
+            "SELECT emergency_id, action, performed_by, details, timestamp FROM emergency_audit_logs ORDER BY id DESC LIMIT 20;");
+
+        // Completed trips
+        payload["completed_trips"] = db.query(
+            "SELECT er.emergency_id, er.patient_name, er.emergency_type, er.severity, "
+            "a.ambulance_id, asgn.eta_minutes, asgn.distance_km, er.created_at, er.completed_at "
+            "FROM emergency_requests er "
+            "JOIN assignments asgn ON asgn.request_id=er.id "
+            "JOIN ambulances a ON asgn.ambulance_id=a.id "
+            "WHERE er.status='COMPLETED' ORDER BY er.completed_at DESC LIMIT 20;");
+
+        ok(res, payload);
+    });
+
+    // =========================================================================
     //  START SERVER
     // =========================================================================
     const int PORT = 8080;
