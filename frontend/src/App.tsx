@@ -3,11 +3,13 @@ import { api } from './api';
 import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
 import { DriverPortal } from './DriverPortal';
-import { Shield, Truck, User } from 'lucide-react';
+import { AlgorithmDocsModal } from './AlgorithmDocsModal';
+import { Shield, Truck, User, BookOpen } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [role, setRole] = useState<'patient' | 'dispatcher' | 'driver'>('patient');
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
+  const [showDocsModal, setShowDocsModal] = useState(false);
 
   // Login form state
   const [username, setUsername] = useState('dispatch');
@@ -64,6 +66,12 @@ export const App: React.FC = () => {
 
         <div className="flex gap-2">
           <button
+            onClick={() => setShowDocsModal(true)}
+            className="px-2.5 py-1.5 rounded flex items-center gap-1 text-amber-300 hover:text-white bg-slate-700/80 hover:bg-slate-700 transition"
+          >
+            <BookOpen className="w-3.5 h-3.5" /> DS & OOPS Docs
+          </button>
+          <button
             onClick={() => {
               setRole('patient');
               setAuthData(null);
@@ -98,6 +106,9 @@ export const App: React.FC = () => {
           </button>
         </div>
       </nav>
+
+      {/* Docs Modal */}
+      {showDocsModal && <AlgorithmDocsModal onClose={() => setShowDocsModal(false)} />}
 
       {/* Main Role Content */}
       <div className="flex-1">
