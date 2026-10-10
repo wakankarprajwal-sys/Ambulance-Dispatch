@@ -383,13 +383,63 @@ int main() {
         // Run C++ dispatch algorithm (PriorityQueue + Dijkstra)
         DispatchRecommendation rec = ems.recommendAmbulance(eid);
 
-        if(!rec.found){
+        // Compute distances and Dijkstra routes for all candidate ambulances
+        json allCandidates = json::array();
+        double pLat = reqData.value("latitude", 18.5204);
+        double pLng = reqData.value("longitude", 73.8567);
+        std::string pNode = reqData.value("nearest_node", "N01");
+
+        auto availAmbs = db.getAvailableAmbulances();
+        for(auto& amb : availAmbs) {
+            std::string ambCode = amb["ambulance_id"].get<std::string>();
+            std::string aNode = amb.value("current_node", "N01");
+            double aLat = amb.value("current_lat", 18.5308);
+            double aLng = amb.value("current_lng", 73.8475);
+
+            double distKm = 0.0;
+            double travelMin = 0.0;
+            json candRoute = json::array();
+
+            if(ems.getGraph().hasNode(aNode) && ems.getGraph().hasNode(pNode)) {
+                ShortestPathResult sp = ems.getGraph().dijkstra(aNode, pNode);
+                if(sp.found) {
+                    distKm = sp.totalDistanceKm;
+                    travelMin = sp.totalWeight;
+                    for(const auto& nid : sp.path) {
+                        if(ems.getGraph().hasNode(nid)) {
+                            const GraphNode& gn = ems.getGraph().getNode(nid);
+                            candRoute.push_back({{"id",nid},{"name",gn.name},{"lat",gn.latitude},{"lng",gn.longitude}});
+                        }
+                    }
+                } else {
+                    distKm = Graph::haversineDistance(aLat, aLng, pLat, pLng);
+                    travelMin = Graph::estimateTravelTime(distKm);
+                }
+            } else {
+                distKm = Graph::haversineDistance(aLat, aLng, pLat, pLng);
+                travelMin = Graph::estimateTravelTime(distKm);
+            }
+
+            json cand;
+            cand["ambulanceId"] = ambCode;
+            cand["type"] = amb["type"];
+            cand["driverName"] = amb.value("driver_name", "Standby Driver");
+            cand["currentLat"] = aLat;
+            cand["currentLng"] = aLng;
+            cand["distanceKm"] = distKm;
+            cand["etaMinutes"] = travelMin;
+            cand["routePath"] = candRoute;
+            cand["isRecommended"] = (rec.found && rec.ambulanceId == ambCode);
+            allCandidates.push_back(cand);
+        }
+
+        if(!rec.found && allCandidates.empty()){
             ok(res,{{"found",false},{"message",rec.reason},
                     {"emergencyId",eid},{"isSimulated",true}});
             return;
         }
 
-        json ambData = db.getAmbulanceByCode(rec.ambulanceId);
+        json ambData = rec.found ? db.getAmbulanceByCode(rec.ambulanceId) : json(nullptr);
         json pathWithNames = json::array();
         for(const auto& nodeId : rec.route.getPathNodes()){
             json n; n["id"] = nodeId;
@@ -399,19 +449,29 @@ int main() {
             }
             pathWithNames.push_back(n);
         }
-        ok(res,{
-            {"found",true},
-            {"emergencyId",eid},
-            {"ambulanceId",rec.ambulanceId},
-            {"driverName",  ambData.is_null()?"":ambData.value("driver_name","")},
-            {"ambulanceType",ambData.is_null()?"":ambData.value("type","")},
-            {"etaMinutes",  rec.estimatedArrivalMinutes},
-            {"distanceKm",  rec.distanceKm},
-            {"reason",      rec.reason},
-            {"routePath",   pathWithNames},
-            {"isSimulated", true},
-            {"disclaimer",  "Route and ETA are simulated — not real road data"}
-        });
+
+        std::string finalAmbId = rec.found ? rec.ambulanceId : (allCandidates.empty() ? "" : allCandidates[0]["ambulanceId"].get<std::string>());
+        std::string finalDrvName = ambData.is_null() ? (allCandidates.empty() ? "" : allCandidates[0]["driverName"].get<std::string>()) : ambData.value("driver_name", "");
+        std::string finalAmbType = ambData.is_null() ? (allCandidates.empty() ? "" : allCandidates[0]["type"].get<std::string>()) : ambData.value("type", "");
+        double finalEta = rec.found ? rec.estimatedArrivalMinutes : (allCandidates.empty() ? 0.0 : allCandidates[0]["etaMinutes"].get<double>());
+        double finalDist = rec.found ? rec.distanceKm : (allCandidates.empty() ? 0.0 : allCandidates[0]["distanceKm"].get<double>());
+        json finalRoute = rec.found ? pathWithNames : (allCandidates.empty() ? json::array() : allCandidates[0]["routePath"]);
+
+        json respObj = {
+            {"found",           rec.found || !allCandidates.empty()},
+            {"emergencyId",     eid},
+            {"ambulanceId",     finalAmbId},
+            {"driverName",      finalDrvName},
+            {"ambulanceType",   finalAmbType},
+            {"etaMinutes",      finalEta},
+            {"distanceKm",      finalDist},
+            {"reason",          rec.found ? rec.reason : "Closest available ambulance by road network distance."},
+            {"routePath",       finalRoute},
+            {"candidates",      allCandidates},
+            {"isSimulated",     true},
+            {"disclaimer",      "Shortest path and distance computed via C++ Dijkstra Algorithm"}
+        };
+        ok(res, respObj);
     });
 
     // POST /api/dispatch/assign

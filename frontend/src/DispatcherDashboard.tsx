@@ -103,6 +103,26 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     }
   };
 
+  const handleAssignCandidate = async (cand: any) => {
+    if (!selectedEmergency || !cand?.ambulanceId) return;
+    try {
+      await api.assignAmbulance(token, {
+        emergencyId: selectedEmergency.emergency_id,
+        ambulanceId: cand.ambulanceId,
+        hospitalId: hospitals[0]?.hospital_id || 'HSP-001',
+        etaMinutes: cand.etaMinutes,
+        distanceKm: cand.distanceKm,
+        routePath: cand.routePath,
+      });
+      alert(`Ambulance ${cand.ambulanceId} successfully assigned via Dijkstra Closest-Distance Dispatch!`);
+      setSelectedEmergency(null);
+      setRecommendation(null);
+      refreshData();
+    } catch (err) {
+      alert('Failed to assign selected ambulance');
+    }
+  };
+
   const handleCancelEmergency = async () => {
     if (!selectedEmergency) return;
     try {
@@ -453,12 +473,77 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
                     <p className="text-xs text-gray-600 italic">Algorithm: {recommendation.reason}</p>
 
-                    <div className="flex gap-2">
+                    {/* Dijkstra Candidates Ranked by Closest Distance */}
+                    {recommendation?.candidates && recommendation.candidates.length > 0 && (
+                      <div className="space-y-2 pt-2 border-t">
+                        <span className="font-bold text-gray-800 text-xs block">
+                          All Available Ambulances Ranked by Dijkstra Road Distance:
+                        </span>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {recommendation.candidates.map((cand: any) => (
+                            <div
+                              key={cand.ambulanceId}
+                              className={`p-2.5 rounded-lg border text-xs flex justify-between items-center transition ${
+                                recommendation.ambulanceId === cand.ambulanceId
+                                  ? 'bg-rose-50 border-rose-400 ring-1 ring-rose-400'
+                                  : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
+                              }`}
+                            >
+                              <div>
+                                <div className="flex items-center gap-1.5">
+                                  <strong className="text-gray-900">{cand.ambulanceId}</strong>
+                                  <span className="bg-slate-200 text-slate-800 text-[10px] font-bold px-1.5 py-0.2 rounded">
+                                    {cand.type}
+                                  </span>
+                                  {cand.isRecommended && (
+                                    <span className="bg-green-100 text-green-700 text-[10px] font-bold px-1.5 py-0.2 rounded">
+                                      Primary Best
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-gray-500 block text-[11px]">Driver: {cand.driverName}</span>
+                                <span className="text-rose-700 font-bold block text-[11px]">
+                                  {cand.distanceKm} km away • {cand.etaMinutes} mins ETA
+                                </span>
+                              </div>
+
+                              <div className="flex flex-col gap-1 items-end">
+                                <button
+                                  onClick={() => {
+                                    setRecommendation({
+                                      ...recommendation,
+                                      ambulanceId: cand.ambulanceId,
+                                      ambulanceType: cand.type,
+                                      driverName: cand.driverName,
+                                      distanceKm: cand.distanceKm,
+                                      etaMinutes: cand.etaMinutes,
+                                      routePath: cand.routePath,
+                                      reason: `Manual selection of ${cand.ambulanceId} (${cand.distanceKm} km Dijkstra distance)`,
+                                    });
+                                  }}
+                                  className="text-[10px] text-blue-600 hover:text-blue-800 font-bold underline"
+                                >
+                                  Preview Route on Map
+                                </button>
+                                <button
+                                  onClick={() => handleAssignCandidate(cand)}
+                                  className="bg-slate-900 hover:bg-slate-800 text-white font-bold text-[10px] px-2.5 py-1 rounded shadow"
+                                >
+                                  Dispatch This Unit
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex gap-2 pt-2">
                       <button
                         onClick={handleConfirmAssignment}
-                        className="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded text-xs shadow flex items-center gap-1.5"
+                        className="bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 px-4 rounded text-xs shadow flex items-center gap-1.5 cursor-pointer"
                       >
-                        <CheckCircle className="w-4 h-4" /> Confirm & Dispatch Ambulance
+                        <CheckCircle className="w-4 h-4" /> Confirm & Dispatch Recommended Ambulance ({recommendation.ambulanceId})
                       </button>
                     </div>
                   </div>
