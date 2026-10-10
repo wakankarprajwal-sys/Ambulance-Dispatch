@@ -1,0 +1,695 @@
+/**
+ * main.cpp — C++ REST API Server for Smart Emergency Ambulance Management System
+ *
+ * HTTP Layer:  Custom WinSock2 server (HttpServer) — no external dependencies
+ * Database:    SQLite3 amalgamation (RAII wrapper)
+ * JSON:        nlohmann/json v3.11 (single header)
+ * Algorithm:   cpp_core EmergencyManagementSystem
+ *              (PriorityQueue, HashTable, Graph/Dijkstra, LinkedList)
+ *
+ * Build:  build.bat          (from backend_cpp\ directory)
+ * Run:    build.bat run  OR  run.bat
+ * Port:   8080
+ *
+ * Demo credentials:
+ *   Staff:  dispatch / dispatch123
+ *   Admin:  admin / admin123
+ *   Driver: driver_rahul / driver123
+ *
+ * [ACADEMIC PROTOTYPE — Not a real emergency service]
+ */
+
+#include "../include/HttpServer.h"    // Custom WinSock2 HTTP server
+#include "../vendor/json.hpp"         // nlohmann/json
+#include "../include/Database.h"
+#include "../include/AuthService.h"
+#include "../include/Seeder.h"
+
+// cpp_core DS/OOPS engine
+#include "../../cpp_core/include/EmergencyManagementSystem.h"
+#include "../../cpp_core/include/Patient.h"
+#include "../../cpp_core/include/Ambulance.h"
+
+#include <iostream>
+#include <string>
+#include <sstream>
+#include <iomanip>
+#include <ctime>
+#include <vector>
+#include <algorithm>
+#include <stdexcept>
+#include <direct.h>   // for _mkdir
+
+using json = nlohmann::json;
+
+// ── Password hashing (lightweight for prototype) ──────────────────────────────
+static std::string hashPassword(const std::string& pw) {
+    unsigned int h = 5381;
+    for (unsigned char c : pw) h = ((h << 5) + h) + c;
+    std::ostringstream oss;
+    oss << "DEMOHASH:" << std::hex << h << ":" << pw.size();
+    return oss.str();
+}
+static bool verifyPassword(const std::string& pw, const std::string& hash) {
+    return hashPassword(pw) == hash;
+}
+
+// ── JSON response helpers ─────────────────────────────────────────────────────
+static void ok(HttpResponse& res, const json& data) {
+    res.setJson(data.dump(), 200);
+}
+static void created(HttpResponse& res, const json& data) {
+    res.setJson(data.dump(), 201);
+}
+static void badRequest(HttpResponse& res, const std::string& msg) {
+    res.setJson(json{{"error", msg}}.dump(), 400);
+}
+static void unauthorized(HttpResponse& res, const std::string& msg = "Unauthorized") {
+    res.setJson(json{{"error", msg}}.dump(), 401);
+}
+static void forbidden(HttpResponse& res, const std::string& msg = "Forbidden") {
+    res.setJson(json{{"error", msg}}.dump(), 403);
+}
+static void notFound(HttpResponse& res, const std::string& msg = "Not found") {
+    res.setJson(json{{"error", msg}}.dump(), 404);
+}
+static void serverError(HttpResponse& res, const std::string& msg) {
+    res.setJson(json{{"error", msg}}.dump(), 500);
+}
+
+// ── Auth guard ────────────────────────────────────────────────────────────────
+static bool requireAuth(const HttpRequest& req, HttpResponse& res,
+                         AuthService& auth, TokenInfo& out,
+                         const std::string& requiredRole = "") {
+    std::string authHdr = req.getHeader("authorization");
+    if (authHdr.empty()) { unauthorized(res, "Missing Authorization header"); return false; }
+    std::string token = AuthService::extractBearer(authHdr);
+    try {
+        out = auth.validateToken(token);
+        if (!requiredRole.empty() && out.role != requiredRole && out.role != "ADMIN") {
+            forbidden(res, "Role '" + requiredRole + "' required"); return false;
+        }
+        return true;
+    } catch (const std::runtime_error& e) {
+        unauthorized(res, e.what()); return false;
+    }
+}
+
+// ── Nearest graph node ────────────────────────────────────────────────────────
+static std::string nearestNode(const Graph& g, double lat, double lng) {
+    const char* ids[] = {"N01","N02","N03","N04","N05","N06","N07","N08","N09","N10",
+                         "N11","N12","N13","N14","N15","H01","H02","H03","H04","H05"};
+    std::string best = "N01"; double minD = 1e9;
+    for (int i = 0; i < 20; ++i) {
+        if (!g.hasNode(ids[i])) continue;
+        const GraphNode& n = g.getNode(ids[i]);
+        double d = Graph::haversineDistance(lat, lng, n.latitude, n.longitude);
+        if (d < minD) { minD = d; best = ids[i]; }
+    }
+    return best;
+}
+
+// ── Emergency ID generator ────────────────────────────────────────────────────
+static int g_reqCounter = 0;
+static std::string generateEmergencyId() {
+    std::time_t now = std::time(nullptr);
+    std::tm* lt = std::localtime(&now);
+    std::ostringstream oss;
+    oss << "EMG-"
+        << (1900 + lt->tm_year)
+        << std::setw(2) << std::setfill('0') << (lt->tm_mon + 1)
+        << std::setw(2) << std::setfill('0') << lt->tm_mday
+        << "-" << std::setw(4) << std::setfill('0') << (++g_reqCounter);
+    return oss.str();
+}
+
+// ── Emergency creation logic (shared by /api/emergencies and /api/helpline/create-request)
+static void createEmergencyRequest(const json& body, const std::string& source,
+                                    const std::string& createdBy,
+                                    HttpResponse& res,
+                                    Database& db, EmergencyManagementSystem& ems) {
+    if (!body.contains("latitude") || !body.contains("longitude") ||
+        !body.contains("emergencyType") || !body.contains("severity")) {
+        badRequest(res, "Required: latitude, longitude, emergencyType, severity"); return;
+    }
+    double lat      = body["latitude"].get<double>();
+    double lng      = body["longitude"].get<double>();
+    std::string eType    = body.value("emergencyType", "OTHER");
+    std::string severity = body.value("severity", "MEDIUM");
+    std::string name     = body.value("patientName", "");
+    std::string contact  = body.value("contactNumber", "");
+    std::string address  = body.value("address", "");
+    std::string addInfo  = body.value("additionalInfo", "");
+    bool gps             = body.value("locationFromGPS", false);
+
+    if (lat < 17.5 || lat > 19.5 || lng < 73.0 || lng > 75.0) {
+        badRequest(res, "Coordinates appear outside the Pune service area"); return;
+    }
+
+    std::string nodeId = nearestNode(ems.getGraph(), lat, lng);
+    std::string eid    = generateEmergencyId();
+
+    int dbId = db.createEmergencyRequest(eid, name, contact, lat, lng,
+        address, gps, nodeId, eType, severity, addInfo, source);
+    if (dbId < 0) { serverError(res, "Failed to save emergency request"); return; }
+
+    Patient patient(dbId, name, lat, lng,
+        stringToEmergencyType(eType), stringToSeverity(severity),
+        contact, address, gps);
+    ems.submitRequest(patient, source == "HELPLINE" ? RequestSource::HELPLINE : RequestSource::APP);
+
+    db.addStatusHistory(eid, dbId, "PENDING",
+        source == "HELPLINE" ? "Created from helpline call" : "Emergency request submitted",
+        createdBy.empty() ? "system" : createdBy);
+    db.addAuditLog(eid, source + "_REQUEST_SUBMITTED", createdBy,
+        "Type:" + eType + " Severity:" + severity);
+
+    created(res, {
+        {"emergencyId", eid},
+        {"status",      "PENDING"},
+        {"source",      source},
+        {"nearestNode", nodeId},
+        {"message",     "Emergency request received. A dispatcher will assign an ambulance shortly."},
+        {"disclaimer",  "Academic prototype — not a real emergency service"}
+    });
+}
+
+// =============================================================================
+//  MAIN
+// =============================================================================
+int main() {
+    std::cout
+        << "============================================================\n"
+        << "  Smart Emergency Ambulance Management & Dispatch System\n"
+        << "  C++ REST API Server  |  Pune Academic Prototype\n"
+        << "  [NOT A REAL EMERGENCY SERVICE]\n"
+        << "============================================================\n\n";
+
+    // Ensure data directory exists
+    _mkdir("data"); // silently ignores EEXIST
+
+    Database    db("data/ambulance.db");
+    AuthService auth(8);
+    db.createTables();
+    Seeder::seedIfEmpty(db, auth);
+
+    // ── Initialise C++ EMS engine (in-memory DS/OOPS) ─────────────────────────
+    EmergencyManagementSystem ems;
+    ems.seedSampleData();
+
+    // Sync counter so generated IDs don't collide with existing DB records
+    auto existingRows = db.query("SELECT COUNT(*) as n FROM emergency_requests;");
+    if (!existingRows.empty()) g_reqCounter = existingRows[0]["n"].get<int>();
+
+    // ── HTTP Server setup ─────────────────────────────────────────────────────
+    HttpServer svr;
+
+    // =========================================================================
+    //  HEALTH CHECK  GET /api/health
+    // =========================================================================
+    svr.Get("/api/health", [](const HttpRequest&, HttpResponse& res) {
+        ok(res, {{"status","ok"},{"server","C++ WinSock2"},
+                 {"engine","EmergencyManagementSystem (C++ DS/OOPS)"},
+                 {"disclaimer","Academic prototype — not a real emergency service"}});
+    });
+
+    // =========================================================================
+    //  AUTH   POST /api/auth/login
+    // =========================================================================
+    svr.Post("/api/auth/login", [&](const HttpRequest& req, HttpResponse& res) {
+        try {
+            json body = json::parse(req.body);
+            std::string username = body.value("username","");
+            std::string password = body.value("password","");
+            if (username.empty()||password.empty()){badRequest(res,"username and password required");return;}
+            json user = db.getStaffUser(username);
+            if (user.is_null()||!verifyPassword(password,user["password_hash"].get<std::string>())){
+                unauthorized(res,"Invalid credentials");return;}
+            std::string token = auth.createToken(username,
+                user["role"].get<std::string>(),
+                user["full_name"].get<std::string>(),
+                user["id"].get<int>());
+            ok(res,{{"token",token},{"role",user["role"]},
+                    {"fullName",user["full_name"]},{"username",username}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // ── Driver login  POST /api/auth/driver-login ─────────────────────────────
+    svr.Post("/api/auth/driver-login", [&](const HttpRequest& req, HttpResponse& res) {
+        try {
+            json body = json::parse(req.body);
+            std::string username = body.value("username","");
+            std::string password = body.value("password","");
+            if (username.empty()||password.empty()){badRequest(res,"username and password required");return;}
+            json acct = db.getDriverAccount(username);
+            if (acct.is_null()||!verifyPassword(password,acct["password_hash"].get<std::string>())){
+                unauthorized(res,"Invalid driver credentials");return;}
+            int driverId = acct["driver_id"].get<int>();
+            std::string token = auth.createToken(username,"DRIVER",
+                acct["name"].get<std::string>(), driverId);
+            ok(res,{{"token",token},{"role","DRIVER"},
+                    {"fullName",acct["name"]},{"driverId",driverId},{"username",username}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // ── Logout  POST /api/auth/logout ─────────────────────────────────────────
+    svr.Post("/api/auth/logout", [&](const HttpRequest& req, HttpResponse& res) {
+        std::string authHdr = req.getHeader("authorization");
+        if(!authHdr.empty()) auth.revokeToken(AuthService::extractBearer(authHdr));
+        ok(res,{{"message","Logged out successfully"}});
+    });
+
+    // =========================================================================
+    //  EMERGENCIES
+    // =========================================================================
+
+    // POST /api/emergencies  — public, no auth required
+    svr.Post("/api/emergencies", [&](const HttpRequest& req, HttpResponse& res) {
+        try {
+            json body = json::parse(req.body);
+            createEmergencyRequest(body,"APP","",res,db,ems);
+        } catch(const json::exception& e){badRequest(res,e.what());}
+        catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // GET /api/emergencies  — staff only
+    svr.Get("/api/emergencies", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string filter = req.getQuery("filter");
+        json data;
+        if(filter=="pending") data = db.getPendingEmergencies();
+        else if(filter=="active") data = db.getActiveEmergencies();
+        else data = db.getAllEmergencies();
+        ok(res,data);
+    });
+
+    // GET /api/emergencies/:id  — public for patient tracking
+    svr.Get("/api/emergencies/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        std::string eid = req.params.count("id") ? req.params.at("id") : "";
+        if(eid.empty()){notFound(res,"Emergency ID missing");return;}
+        json data = db.getEmergencyByCode(eid);
+        if(data.is_null()){notFound(res,"Emergency "+eid+" not found");return;}
+        // Remove contact from unauthenticated access
+        std::string authHdr = req.getHeader("authorization");
+        if(authHdr.empty()) data.erase("contact_number");
+        ok(res,data);
+    });
+
+    // PATCH /api/emergencies/:id/status  — staff or driver
+    svr.Patch("/api/emergencies/:id/status", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string eid = req.params.count("id") ? req.params.at("id") : "";
+        try {
+            json body   = json::parse(req.body);
+            std::string status  = body.value("status","");
+            std::string note    = body.value("note","");
+
+            const char* valid[] = {"AWAITING_DISPATCH","ASSIGNED","EN_ROUTE",
+                                   "PATIENT_PICKED_UP","HOSPITAL_REACHED","COMPLETED"};
+            bool ok2 = false;
+            for(int i=0;i<6;++i) if(status==valid[i]){ok2=true;break;}
+            if(!ok2){badRequest(res,"Invalid status: "+status);return;}
+
+            json reqData = db.getEmergencyByCode(eid);
+            if(reqData.is_null()){notFound(res,"Emergency not found");return;}
+            int reqDbId = reqData["id"].get<int>();
+
+            db.updateEmergencyStatus(eid,status);
+            db.addStatusHistory(eid,reqDbId,status,note,ti.userId);
+            ems.updateTripStatus(eid,status,ti.userId);
+
+            if(status=="COMPLETED"){
+                std::string ambCode = reqData.value("ambulance_code","");
+                if(!ambCode.empty()){
+                    db.updateAmbulanceStatus(ambCode,"AVAILABLE");
+                    auto dRows = db.query(
+                        "SELECT d.id FROM drivers d JOIN ambulances a ON d.ambulance_id=a.id WHERE a.ambulance_id=?;",
+                        {ambCode});
+                    if(!dRows.empty()){
+                        db.updateDriverStatus(dRows[0]["id"].get<int>(),"AVAILABLE");
+                        db.exec("UPDATE drivers SET total_trips=total_trips+1 WHERE id="
+                                +std::to_string(dRows[0]["id"].get<int>())+";");
+                    }
+                    db.completeAssignment(reqDbId);
+                }
+            }
+            db.addAuditLog(eid,"STATUS_UPDATED",ti.userId,"New status:"+status);
+            ok(res,{{"emergencyId",eid},{"status",status},{"updatedBy",ti.userId}});
+        } catch(const json::exception& e){badRequest(res,e.what());}
+        catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // POST /api/emergencies/:id/cancel  — staff only
+    svr.Post("/api/emergencies/:id/cancel", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string eid = req.params.count("id") ? req.params.at("id") : "";
+        try {
+            json body = json::parse(req.body);
+            std::string reason = body.value("reason","Cancelled by dispatcher");
+            json reqData = db.getEmergencyByCode(eid);
+            if(reqData.is_null()){notFound(res,"Emergency not found");return;}
+            std::string cs = reqData.value("status","");
+            if(cs=="COMPLETED"||cs=="CANCELLED"){
+                badRequest(res,"Cannot cancel a "+cs+" emergency");return;}
+
+            std::string ambCode = reqData.value("ambulance_code","");
+            if(!ambCode.empty()){
+                db.updateAmbulanceStatus(ambCode,"AVAILABLE");
+                auto dRows = db.query(
+                    "SELECT d.id FROM drivers d JOIN ambulances a ON d.ambulance_id=a.id WHERE a.ambulance_id=?;",
+                    {ambCode});
+                if(!dRows.empty()) db.updateDriverStatus(dRows[0]["id"].get<int>(),"AVAILABLE");
+            }
+            db.cancelEmergency(eid,reason);
+            int reqDbId = reqData["id"].get<int>();
+            db.addStatusHistory(eid,reqDbId,"CANCELLED",reason,ti.userId);
+            ems.cancelRequest(eid,reason,ti.userId);
+            db.addAuditLog(eid,"CANCELLED",ti.userId,reason);
+            ok(res,{{"emergencyId",eid},{"status","CANCELLED"},{"reason",reason}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // =========================================================================
+    //  DISPATCH
+    // =========================================================================
+
+    // GET /api/dispatch/recommend/:id
+    svr.Get("/api/dispatch/recommend/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string eid = req.params.count("id") ? req.params.at("id") : "";
+        json reqData = db.getEmergencyByCode(eid);
+        if(reqData.is_null()){notFound(res,"Emergency not found");return;}
+
+        // Run C++ dispatch algorithm (PriorityQueue + Dijkstra)
+        DispatchRecommendation rec = ems.recommendAmbulance(eid);
+
+        if(!rec.found){
+            ok(res,{{"found",false},{"message",rec.reason},
+                    {"emergencyId",eid},{"isSimulated",true}});
+            return;
+        }
+
+        json ambData = db.getAmbulanceByCode(rec.ambulanceId);
+        json pathWithNames = json::array();
+        for(const auto& nodeId : rec.route.getPathNodes()){
+            json n; n["id"] = nodeId;
+            if(ems.getGraph().hasNode(nodeId)){
+                const GraphNode& gn = ems.getGraph().getNode(nodeId);
+                n["name"]=gn.name; n["lat"]=gn.latitude; n["lng"]=gn.longitude;
+            }
+            pathWithNames.push_back(n);
+        }
+        ok(res,{
+            {"found",true},
+            {"emergencyId",eid},
+            {"ambulanceId",rec.ambulanceId},
+            {"driverName",  ambData.is_null()?"":ambData.value("driver_name","")},
+            {"ambulanceType",ambData.is_null()?"":ambData.value("type","")},
+            {"etaMinutes",  rec.estimatedArrivalMinutes},
+            {"distanceKm",  rec.distanceKm},
+            {"reason",      rec.reason},
+            {"routePath",   pathWithNames},
+            {"isSimulated", true},
+            {"disclaimer",  "Route and ETA are simulated — not real road data"}
+        });
+    });
+
+    // POST /api/dispatch/assign
+    svr.Post("/api/dispatch/assign", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        try {
+            json body = json::parse(req.body);
+            std::string eid      = body.value("emergencyId","");
+            std::string ambCode  = body.value("ambulanceId","");
+            std::string hospCode = body.value("hospitalId","");
+            double eta           = body.value("etaMinutes",0.0);
+            double distKm        = body.value("distanceKm",0.0);
+            json routeP          = body.value("routePath",json::array());
+
+            if(eid.empty()||ambCode.empty()){
+                badRequest(res,"emergencyId and ambulanceId required");return;}
+
+            json reqData = db.getEmergencyByCode(eid);
+            if(reqData.is_null()){notFound(res,"Emergency not found");return;}
+
+            json ambData = db.getAmbulanceByCode(ambCode);
+            if(ambData.is_null()){notFound(res,"Ambulance "+ambCode+" not found");return;}
+            if(ambData["status"].get<std::string>()!="AVAILABLE"){
+                badRequest(res,"Ambulance "+ambCode+" is not available");return;}
+
+            int driverDbId = ambData.value("driver_db_id",0);
+            if(driverDbId==0){badRequest(res,"No driver assigned to ambulance");return;}
+
+            int hospDbId = 0;
+            if(!hospCode.empty()){
+                json hospData = db.getHospitalByCode(hospCode);
+                if(!hospData.is_null()) hospDbId = hospData["id"].get<int>();
+            }
+            int ambDbId = ambData["id"].get<int>();
+            int reqDbId = reqData["id"].get<int>();
+
+            // Atomic assignment transaction
+            db.beginTransaction();
+            try {
+                auto rechk = db.query("SELECT status FROM ambulances WHERE id=?;",
+                    {std::to_string(ambDbId)});
+                if(rechk.empty()||rechk[0]["status"].get<std::string>()!="AVAILABLE"){
+                    db.rollbackTransaction();
+                    badRequest(res,"Ambulance was just taken. Please recommend again.");return;
+                }
+                db.updateAmbulanceStatus(ambCode,"ASSIGNED");
+                db.updateDriverStatus(driverDbId,"ON_DUTY");
+                db.setEmergencyAssignment(eid,ambDbId,hospDbId);
+                db.createAssignment(reqDbId,ambDbId,driverDbId,hospDbId,
+                    eta,distKm,routeP.dump());
+                db.addStatusHistory(eid,reqDbId,"ASSIGNED",
+                    "Assigned to "+ambCode,ti.userId);
+                db.commitTransaction();
+            } catch(const std::exception& e){
+                db.rollbackTransaction();
+                serverError(res,std::string("Transaction failed: ")+e.what());return;
+            }
+
+            ems.confirmAssignment(eid,ambCode,hospCode);
+            db.addAuditLog(eid,"ASSIGNED",ti.userId,"Ambulance:"+ambCode);
+            ok(res,{{"emergencyId",eid},{"ambulanceId",ambCode},
+                    {"status","ASSIGNED"},{"message","Ambulance assigned successfully"}});
+        } catch(const json::exception& e){badRequest(res,e.what());}
+        catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // POST /api/dispatch/reassign
+    svr.Post("/api/dispatch/reassign", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        try {
+            json body = json::parse(req.body);
+            std::string eid      = body.value("emergencyId","");
+            std::string reason   = body.value("reason","Reassigned by dispatcher");
+            if(eid.empty()){badRequest(res,"emergencyId required");return;}
+            json reqData = db.getEmergencyByCode(eid);
+            if(reqData.is_null()){notFound(res,"Emergency not found");return;}
+
+            std::string oldAmb = reqData.value("ambulance_code","");
+            if(!oldAmb.empty()){
+                db.updateAmbulanceStatus(oldAmb,"AVAILABLE");
+                auto dRows = db.query(
+                    "SELECT d.id FROM drivers d JOIN ambulances a ON d.ambulance_id=a.id WHERE a.ambulance_id=?;",
+                    {oldAmb});
+                if(!dRows.empty()) db.updateDriverStatus(dRows[0]["id"].get<int>(),"AVAILABLE");
+            }
+            db.updateEmergencyStatus(eid,"AWAITING_DISPATCH");
+            int reqDbId = reqData["id"].get<int>();
+            db.addStatusHistory(eid,reqDbId,"AWAITING_DISPATCH",reason,ti.userId);
+            db.addAuditLog(eid,"REASSIGNED",ti.userId,"Old:"+oldAmb+" Reason:"+reason);
+            ok(res,{{"emergencyId",eid},{"status","AWAITING_DISPATCH"},
+                    {"message","Ready for reassignment"}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // GET /api/dispatch/route?from=N01&to=H03
+    svr.Get("/api/dispatch/route", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string from = req.getQuery("from");
+        std::string to   = req.getQuery("to");
+        if(from.empty()||to.empty()){badRequest(res,"from and to node IDs required");return;}
+        const Graph& g = ems.getGraph();
+        if(!g.hasNode(from)||!g.hasNode(to)){badRequest(res,"Unknown node ID(s)");return;}
+        ShortestPathResult sp = g.dijkstra(from,to);
+        json pathNodes = json::array();
+        for(const auto& nid : sp.path){
+            json n; n["id"]=nid;
+            if(g.hasNode(nid)){
+                const GraphNode& gn=g.getNode(nid);
+                n["name"]=gn.name; n["lat"]=gn.latitude; n["lng"]=gn.longitude;
+            }
+            pathNodes.push_back(n);
+        }
+        ok(res,{{"found",sp.found},{"from",from},{"to",to},
+                {"travelTimeMinutes",sp.totalWeight},
+                {"distanceKm",sp.totalDistanceKm},
+                {"path",pathNodes},{"isSimulated",true}});
+    });
+
+    // =========================================================================
+    //  AMBULANCES
+    // =========================================================================
+    svr.Get("/api/ambulances", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,db.getAllAmbulances());
+    });
+
+    svr.Get("/api/ambulances/available", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,db.getAvailableAmbulances());
+    });
+
+    svr.Get("/api/ambulances/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string code = req.params.count("id") ? req.params.at("id") : "";
+        json data = db.getAmbulanceByCode(code);
+        if(data.is_null()){notFound(res,"Ambulance not found");return;}
+        ok(res,data);
+    });
+
+    svr.Patch("/api/ambulances/:id/status", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string code = req.params.count("id") ? req.params.at("id") : "";
+        try {
+            json body = json::parse(req.body);
+            std::string status = body.value("status","");
+            if(status.empty()){badRequest(res,"status required");return;}
+            if(!db.updateAmbulanceStatus(code,status)){notFound(res,"Ambulance not found");return;}
+            db.addAuditLog("","AMBULANCE_STATUS",ti.userId,code+"->"+status);
+            ok(res,{{"ambulanceId",code},{"status",status}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // =========================================================================
+    //  DRIVERS
+    // =========================================================================
+    svr.Get("/api/drivers", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,db.getAllDrivers());
+    });
+
+    svr.Get("/api/drivers/me", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        json data = db.getDriverById(ti.dbId);
+        if(data.is_null()){notFound(res,"Driver not found");return;}
+        ok(res,data);
+    });
+
+    svr.Get("/api/drivers/me/assignment", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        auto rows = db.query(
+            "SELECT er.*, a.ambulance_id as ambulance_code, "
+            "h.name as hospital_name, h.address as hospital_address, h.phone as hospital_phone "
+            "FROM emergency_requests er "
+            "JOIN assignments asgn ON asgn.request_id=er.id "
+            "JOIN ambulances a ON asgn.ambulance_id=a.id "
+            "JOIN drivers d ON d.ambulance_id=a.id "
+            "LEFT JOIN hospitals h ON asgn.hospital_id=h.id "
+            "WHERE d.id=? AND er.status NOT IN ('COMPLETED','CANCELLED') "
+            "ORDER BY er.assigned_at DESC LIMIT 1;",
+            {std::to_string(ti.dbId)});
+        if(rows.empty()){ok(res,{{"assigned",false},{"message","No active assignment"}});return;}
+        json asgn = rows[0]; asgn["assigned"]=true;
+        ok(res,asgn);
+    });
+
+    svr.Patch("/api/drivers/me/location", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        try {
+            json body = json::parse(req.body);
+            double lat = body.value("latitude",0.0);
+            double lng = body.value("longitude",0.0);
+            db.updateDriverLocation(ti.dbId,lat,lng);
+            json driver = db.getDriverById(ti.dbId);
+            if(!driver.is_null()){
+                std::string ambCode = driver.value("assigned_ambulance_code","");
+                if(!ambCode.empty()){
+                    std::string node = nearestNode(ems.getGraph(),lat,lng);
+                    db.updateAmbulanceLocation(ambCode,lat,lng,node);
+                }
+            }
+            ok(res,{{"latitude",lat},{"longitude",lng},{"updated",true}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // =========================================================================
+    //  HOSPITALS
+    // =========================================================================
+    svr.Get("/api/hospitals", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,db.getAllHospitals());
+    });
+
+    svr.Get("/api/hospitals/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string code = req.params.count("id") ? req.params.at("id") : "";
+        json data = db.getHospitalByCode(code);
+        if(data.is_null()){notFound(res,"Hospital not found");return;}
+        ok(res,data);
+    });
+
+    // =========================================================================
+    //  HELPLINE (Simulated — no real telephone connection)
+    // =========================================================================
+    svr.Get("/api/helpline/config", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,{
+            {"displayNumber","+91-XXXX-XXXXXX"},
+            {"note","This number is fictional and not provisioned for real calls."},
+            {"disclaimer","Helpline simulation only — academic prototype"},
+            {"callButtonHref","tel:+91XXXXXXXXXX"}
+        });
+    });
+
+    svr.Post("/api/helpline/simulate-call", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res,{
+            {"event","INCOMING_CALL_SIMULATED"},
+            {"callId","SIM-CALL-"+std::to_string(std::time(nullptr))},
+            {"callerNumber","UNKNOWN"},
+            {"note","Simulated call — dispatcher must enter patient location manually"},
+            {"disclaimer","No real telephony is connected. Academic prototype only."}
+        });
+    });
+
+    svr.Post("/api/helpline/create-request", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        try {
+            json body = json::parse(req.body);
+            createEmergencyRequest(body,"HELPLINE",ti.userId,res,db,ems);
+        } catch(const json::exception& e){badRequest(res,e.what());}
+        catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // =========================================================================
+    //  STATS  GET /api/stats
+    // =========================================================================
+    svr.Get("/api/stats", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        json stats = db.getSystemStats();
+        stats["graphNodes"] = (int)ems.getGraph().nodeCount();
+        stats["graphEdges"] = (int)ems.getGraph().edgeCount();
+        ok(res,stats);
+    });
+
+    // =========================================================================
+    //  START SERVER
+    // =========================================================================
+    const int PORT = 8080;
+    std::cout << "Server: http://localhost:" << PORT << "\n"
+              << "Health: http://localhost:" << PORT << "/api/health\n\n"
+              << "Staff login:  dispatch  / dispatch123\n"
+              << "Admin login:  admin     / admin123\n"
+              << "Driver login: driver_rahul / driver123\n\n"
+              << "Press Ctrl+C to stop.\n\n";
+
+    if(!svr.listen("0.0.0.0", PORT)){
+        std::cerr << "Failed to start server on port " << PORT << "\n";
+        return 1;
+    }
+    return 0;
+}
