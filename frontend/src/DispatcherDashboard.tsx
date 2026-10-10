@@ -29,6 +29,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
   const [filter, setFilter] = useState<'pending' | 'active' | 'all'>('pending');
   const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'analytics'>('dispatch');
+  const [selectedHospitalId, setSelectedHospitalId] = useState<string>('HSP-001');
 
   // Cancel dialog state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -89,7 +90,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       await api.assignAmbulance(token, {
         emergencyId: selectedEmergency.emergency_id,
         ambulanceId: recommendation.ambulanceId,
-        hospitalId: hospitals[0]?.hospital_id || 'HSP-001',
+        hospitalId: selectedHospitalId || hospitals[0]?.hospital_id || 'HSP-001',
         etaMinutes: recommendation.etaMinutes,
         distanceKm: recommendation.distanceKm,
         routePath: recommendation.routePath,
@@ -109,7 +110,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       await api.assignAmbulance(token, {
         emergencyId: selectedEmergency.emergency_id,
         ambulanceId: cand.ambulanceId,
-        hospitalId: hospitals[0]?.hospital_id || 'HSP-001',
+        hospitalId: selectedHospitalId || hospitals[0]?.hospital_id || 'HSP-001',
         etaMinutes: cand.etaMinutes,
         distanceKm: cand.distanceKm,
         routePath: cand.routePath,
@@ -537,6 +538,25 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                         </div>
                       </div>
                     )}
+
+                    {/* Destination Hospital Selection */}
+                    <div className="pt-2 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-gray-800 block">Assign Destination Hospital:</span>
+                        <span className="text-gray-500 text-[11px]">Select Pune medical facility with available emergency beds</span>
+                      </div>
+                      <select
+                        value={selectedHospitalId}
+                        onChange={(e) => setSelectedHospitalId(e.target.value)}
+                        className="p-1.5 rounded border border-gray-300 bg-white font-semibold text-xs text-gray-800 focus:outline-hidden"
+                      >
+                        {hospitals.map((hosp) => (
+                          <option key={hosp.hospital_id} value={hosp.hospital_id}>
+                            {hosp.name} ({hosp.node_id}) — {hosp.address}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
                     <div className="flex gap-2 pt-2">
                       <button
