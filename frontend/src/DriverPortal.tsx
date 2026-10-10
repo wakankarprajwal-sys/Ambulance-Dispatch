@@ -178,16 +178,53 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
                   <span className="text-slate-400 text-[11px] block">{assignment.hospital_phone}</span>
                 </div>
               )}
+
+              {/* Dijkstra Closest Distance Telemetry */}
+              <div className="glass-card p-3 rounded-2xl border border-blue-500/30 bg-blue-950/20 space-y-1">
+                <span className="text-blue-300 text-[10px] font-black uppercase tracking-wider block flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
+                  C++ Dijkstra Shortest Road Distance Telemetry
+                </span>
+                <div className="flex justify-between items-center text-xs">
+                  <div>
+                    <span className="text-slate-400 block text-[11px]">Closest Road Distance:</span>
+                    <strong className="text-white text-sm">
+                      {assignment.dijkstra_distance_km ? `${assignment.dijkstra_distance_km} km` : `${assignment.distance_km || 0} km`}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[11px]">Estimated Travel Time:</span>
+                    <strong className="text-blue-400 text-sm">
+                      {assignment.dijkstra_eta_minutes ? `${assignment.dijkstra_eta_minutes} mins` : `${assignment.eta_minutes || 0} mins`}
+                    </strong>
+                  </div>
+                </div>
+              </div>
             </div>
 
-            {/* Mini Map View */}
-            <div className="h-44 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
-              <PuneMap
-                center={[assignment.latitude, assignment.longitude]}
-                selectedLocation={[assignment.latitude, assignment.longitude]}
-                height="100%"
-                zoom={13}
-              />
+            {/* Interactive Map View with Dijkstra Route */}
+            <div className="space-y-1.5">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                Live Route & Patient Pin Map
+              </span>
+              <div className="h-56 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
+                <PuneMap
+                  center={[assignment.latitude, assignment.longitude]}
+                  selectedLocation={[assignment.latitude, assignment.longitude]}
+                  ambulances={[
+                    {
+                      ambulance_id: assignment.ambulance_code || 'MY-AMB',
+                      type: 'ALS',
+                      current_lat: driverLocation[0],
+                      current_lng: driverLocation[1],
+                      status: assignment.status,
+                    },
+                  ]}
+                  routePath={assignment.routePath || []}
+                  height="100%"
+                  zoom={13}
+                />
+              </div>
             </div>
 
             {/* Trip Lifecycle Progress Actions */}

@@ -40,6 +40,16 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }).then(r => r.json()),
 
+  createAmbulance: (token: string, data: any) =>
+    fetch(`${API_BASE}/ambulances`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(data),
+    }).then(r => r.json()),
+
   getHospitals: (token: string) =>
     fetch(`${API_BASE}/hospitals`, {
       headers: { Authorization: `Bearer ${token}` },

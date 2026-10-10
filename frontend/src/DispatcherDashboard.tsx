@@ -35,6 +35,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [cancelReason, setCancelReason] = useState('Patient arranged alternate transport');
 
+  // Add new dummy ambulance modal state
+  const [showAddAmbModal, setShowAddAmbModal] = useState(false);
+  const [newAmbCode, setNewAmbCode] = useState('');
+  const [newVehNum, setNewVehNum] = useState('');
+  const [newAmbType, setNewAmbType] = useState('ALS');
+  const [newDriverName, setNewDriverName] = useState('');
+  const [newDriverPhone, setNewDriverPhone] = useState('9823000000');
+  const [newDriverUser, setNewDriverUser] = useState('');
+  const [newDriverPass, setNewDriverPass] = useState('driver123');
+  const [newStationNode, setNewStationNode] = useState('N01');
+  const [creatingAmb, setCreatingAmb] = useState(false);
+
   // Manual helpline registration state
   const [showCallForm, setShowCallForm] = useState(false);
   const [callPatientName, setCallPatientName] = useState('');
@@ -587,6 +599,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 <h2 className="text-base font-bold text-gray-900">Pune Ambulance Fleet & Maintenance Management</h2>
                 <p className="text-xs text-gray-500">Track vehicle status, life-support equipment, and maintenance schedules</p>
               </div>
+              <button
+                onClick={() => {
+                  setNewAmbCode(`AMB-00${ambulances.length + 1}`);
+                  setNewVehNum(`MH12-EF-${3000 + ambulances.length}`);
+                  setNewDriverName(`Driver Unit ${ambulances.length + 1}`);
+                  setNewDriverUser(`driver_${ambulances.length + 1}`);
+                  setShowAddAmbModal(true);
+                }}
+                className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs px-3.5 py-2 rounded-lg shadow flex items-center gap-1.5 cursor-pointer"
+              >
+                <Truck className="w-3.5 h-3.5" /> + Register Dummy Ambulance & Driver
+              </button>
             </div>
 
             <div className="overflow-x-auto">
@@ -846,6 +870,189 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 Confirm Cancellation
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Dummy Ambulance & Driver Modal */}
+      {showAddAmbModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs">
+            <div className="flex justify-between items-center border-b pb-3">
+              <div>
+                <h3 className="font-bold text-gray-900 text-sm flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-red-600" /> Register Dummy Ambulance & Driver
+                </h3>
+                <p className="text-[11px] text-gray-500">
+                  Instantly creates a new vehicle pin on the Pune map and registers driver credentials in SQLite.
+                </p>
+              </div>
+              <button
+                onClick={() => setShowAddAmbModal(false)}
+                className="text-gray-400 hover:text-gray-700 text-sm font-bold"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCreatingAmb(true);
+                try {
+                  const res = await api.createAmbulance(token, {
+                    ambulanceId: newAmbCode,
+                    vehicleNumber: newVehNum,
+                    type: newAmbType,
+                    equipment: 'Oxygen,First Aid Kit,Defibrillator,AED,GPS Unit',
+                    driverName: newDriverName,
+                    driverPhone: newDriverPhone,
+                    driverUsername: newDriverUser,
+                    driverPassword: newDriverPass,
+                    stationNode: newStationNode,
+                  });
+                  if (res.success) {
+                    alert(`Ambulance ${newAmbCode} & Driver ${newDriverUser} successfully added to database!`);
+                    setShowAddAmbModal(false);
+                    refreshData();
+                  } else {
+                    alert(res.error || 'Failed to create ambulance');
+                  }
+                } catch (err) {
+                  alert('Network or server error creating ambulance');
+                } finally {
+                  setCreatingAmb(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Ambulance Code</label>
+                  <input
+                    type="text"
+                    value={newAmbCode}
+                    onChange={(e) => setNewAmbCode(e.target.value)}
+                    className="w-full border rounded p-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">License Plate</label>
+                  <input
+                    type="text"
+                    value={newVehNum}
+                    onChange={(e) => setNewVehNum(e.target.value)}
+                    className="w-full border rounded p-2 text-xs"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Ambulance Type</label>
+                  <select
+                    value={newAmbType}
+                    onChange={(e) => setNewAmbType(e.target.value)}
+                    className="w-full border rounded p-2 text-xs"
+                  >
+                    <option value="ALS">ALS (Advanced Life Support)</option>
+                    <option value="BLS">BLS (Basic Life Support)</option>
+                    <option value="MICU">MICU (Mobile ICU)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">Station Node in Pune</label>
+                  <select
+                    value={newStationNode}
+                    onChange={(e) => setNewStationNode(e.target.value)}
+                    className="w-full border rounded p-2 text-xs"
+                  >
+                    <option value="N01">N01 - Shivajinagar</option>
+                    <option value="N02">N02 - Deccan Gymkhana</option>
+                    <option value="N03">N03 - Kothrud</option>
+                    <option value="N04">N04 - Hadapsar</option>
+                    <option value="N05">N05 - Baner</option>
+                    <option value="N06">N06 - Pimpri</option>
+                    <option value="N07">N07 - Aundh</option>
+                    <option value="N08">N08 - Camp</option>
+                    <option value="N09">N09 - Viman Nagar</option>
+                    <option value="N10">N10 - Koregaon Park</option>
+                    <option value="N11">N11 - Swargate</option>
+                    <option value="N12">N12 - Katraj</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="border-t pt-2 space-y-2">
+                <span className="font-bold text-gray-800 block text-[11px] uppercase">
+                  Linked Driver & Login Account:
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-bold text-gray-700 block mb-1">Driver Full Name</label>
+                    <input
+                      type="text"
+                      value={newDriverName}
+                      onChange={(e) => setNewDriverName(e.target.value)}
+                      className="w-full border rounded p-2 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-gray-700 block mb-1">Driver Phone</label>
+                    <input
+                      type="text"
+                      value={newDriverPhone}
+                      onChange={(e) => setNewDriverPhone(e.target.value)}
+                      className="w-full border rounded p-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="font-bold text-gray-700 block mb-1">Driver Login Username</label>
+                    <input
+                      type="text"
+                      value={newDriverUser}
+                      onChange={(e) => setNewDriverUser(e.target.value)}
+                      className="w-full border rounded p-2 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="font-bold text-gray-700 block mb-1">Login Password</label>
+                    <input
+                      type="password"
+                      value={newDriverPass}
+                      onChange={(e) => setNewDriverPass(e.target.value)}
+                      className="w-full border rounded p-2 text-xs"
+                      required
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t">
+                <button
+                  type="button"
+                  onClick={() => setShowAddAmbModal(false)}
+                  className="px-4 py-2 text-gray-600 hover:bg-gray-100 rounded text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingAmb}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-bold rounded text-xs shadow flex items-center gap-1.5"
+                >
+                  <Truck className="w-3.5 h-3.5" />
+                  {creatingAmb ? 'Saving...' : 'Save to Database & Map'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

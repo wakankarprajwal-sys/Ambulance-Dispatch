@@ -624,6 +624,84 @@ int main() {
         } catch(const std::exception& e){serverError(res,e.what());}
     });
 
+    // POST /api/ambulances — Create new dummy ambulance with linked driver login
+    svr.Post("/api/ambulances", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        try {
+            json body = json::parse(req.body);
+            std::string ambCode    = body.value("ambulanceId", "");
+            std::string vehicleNum = body.value("vehicleNumber", "");
+            std::string ambType    = body.value("type", "ALS");
+            std::string equip      = body.value("equipment", "Oxygen,Defibrillator,First Aid Kit");
+            std::string driverName = body.value("driverName", "");
+            std::string driverPhone= body.value("driverPhone", "9876543299");
+            std::string driverUser = body.value("driverUsername", "");
+            std::string driverPass = body.value("driverPassword", "driver123");
+            std::string node       = body.value("stationNode", "N01");
+
+            if(ambCode.empty() || vehicleNum.empty() || driverName.empty() || driverUser.empty()) {
+                badRequest(res, "ambulanceId, vehicleNumber, driverName, and driverUsername are required");
+                return;
+            }
+
+            // Check if ambulance code or driver username already exists
+            json existingAmb = db.getAmbulanceByCode(ambCode);
+            if(!existingAmb.is_null()) {
+                badRequest(res, "Ambulance ID " + ambCode + " already exists");
+                return;
+            }
+            json existingDrv = db.getDriverAccount(driverUser);
+            if(!existingDrv.is_null()) {
+                badRequest(res, "Driver username " + driverUser + " already exists");
+                return;
+            }
+
+            // Get station node coordinates
+            double lat = 18.5204, lng = 73.8567;
+            if(ems.getGraph().hasNode(node)) {
+                const GraphNode& gn = ems.getGraph().getNode(node);
+                lat = gn.latitude;
+                lng = gn.longitude;
+            }
+
+            // 1. Create Driver in DB
+            std::string license = "MH12-DRV-" + ambCode;
+            int driverDbId = db.createDriver(driverName, driverPhone, license, "AVAILABLE");
+            if(driverDbId <= 0) {
+                serverError(res, "Failed to create driver record");
+                return;
+            }
+
+            // 2. Create Driver Account for Login
+            std::string passHash = hashPassword(driverPass);
+            db.createDriverAccount(driverUser, passHash, driverDbId);
+
+            // 3. Create Ambulance in DB
+            int ambDbId = db.createAmbulance(ambCode, vehicleNum, ambType, lat, lng, node, equip);
+            if(ambDbId <= 0) {
+                serverError(res, "Failed to create ambulance record");
+                return;
+            }
+
+            // 4. Link Driver and Ambulance
+            db.assignAmbulanceToDriver(driverDbId, ambDbId);
+
+            db.addAuditLog("", "AMBULANCE_CREATED", ti.userId, ambCode + " driver:" + driverUser);
+
+            created(res, {
+                {"success", true},
+                {"ambulanceId", ambCode},
+                {"vehicleNumber", vehicleNum},
+                {"type", ambType},
+                {"driverName", driverName},
+                {"driverUsername", driverUser},
+                {"stationNode", node},
+                {"message", "Ambulance and driver account registered successfully in database"}
+            });
+        } catch(const json::exception& e) { badRequest(res, e.what()); }
+        catch(const std::exception& e) { serverError(res, e.what()); }
+    });
+
     // =========================================================================
     //  DRIVERS
     // =========================================================================
@@ -642,7 +720,8 @@ int main() {
     svr.Get("/api/drivers/me/assignment", [&](const HttpRequest& req, HttpResponse& res) {
         TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
         auto rows = db.query(
-            "SELECT er.*, a.ambulance_id as ambulance_code, "
+            "SELECT er.*, a.ambulance_id as ambulance_code, a.current_node as amb_node, "
+            "asgn.eta_minutes, asgn.distance_km, asgn.route_path as saved_route, "
             "h.name as hospital_name, h.address as hospital_address, h.phone as hospital_phone "
             "FROM emergency_requests er "
             "JOIN assignments asgn ON asgn.request_id=er.id "
@@ -653,8 +732,29 @@ int main() {
             "ORDER BY er.assigned_at DESC LIMIT 1;",
             {std::to_string(ti.dbId)});
         if(rows.empty()){ok(res,{{"assigned",false},{"message","No active assignment"}});return;}
-        json asgn = rows[0]; asgn["assigned"]=true;
-        ok(res,asgn);
+        json asgn = rows[0];
+        asgn["assigned"] = true;
+
+        // Compute or parse Dijkstra Shortest Path from driver's vehicle to patient
+        json routeNodes = json::array();
+        std::string ambNode = asgn.value("amb_node", "N01");
+        std::string patientNode = asgn.value("nearest_node", "N01");
+
+        if(ems.getGraph().hasNode(ambNode) && ems.getGraph().hasNode(patientNode)) {
+            ShortestPathResult sp = ems.getGraph().dijkstra(ambNode, patientNode);
+            if(sp.found) {
+                asgn["dijkstra_distance_km"] = sp.totalDistanceKm;
+                asgn["dijkstra_eta_minutes"] = sp.totalWeight;
+                for(const auto& nid : sp.path) {
+                    if(ems.getGraph().hasNode(nid)) {
+                        const GraphNode& gn = ems.getGraph().getNode(nid);
+                        routeNodes.push_back({{"id",nid},{"name",gn.name},{"lat",gn.latitude},{"lng",gn.longitude}});
+                    }
+                }
+            }
+        }
+        asgn["routePath"] = routeNodes;
+        ok(res, asgn);
     });
 
     svr.Patch("/api/drivers/me/location", [&](const HttpRequest& req, HttpResponse& res) {
