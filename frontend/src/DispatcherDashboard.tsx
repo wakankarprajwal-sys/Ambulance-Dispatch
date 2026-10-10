@@ -380,6 +380,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 ambulances={ambulances}
                 hospitals={hospitals}
                 emergencies={emergencies}
+                routePath={recommendation?.routePath || []}
                 selectedLocation={selectedEmergency ? [selectedEmergency.latitude, selectedEmergency.longitude] : null}
               />
             </div>
