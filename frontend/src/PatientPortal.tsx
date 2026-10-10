@@ -16,6 +16,7 @@ import {
   MapPin,
   Clock,
   Ambulance,
+  CheckCircle2,
 } from 'lucide-react';
 
 export const PatientPortal: React.FC = () => {
@@ -169,16 +170,87 @@ export const PatientPortal: React.FC = () => {
             </div>
           </div>
 
+          {/* Lifecycle Progress Timeline */}
+          <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-3">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+              Trip Lifecycle & Real-Time Progress
+            </span>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+              {[
+                { key: 'PENDING', label: '1. Incident Received' },
+                { key: 'ASSIGNED', label: '2. Unit Assigned' },
+                { key: 'EN_ROUTE', label: '3. En Route to Patient' },
+                { key: 'COMPLETED', label: '4. Hospital Reached' },
+              ].map((step, idx) => {
+                const isCurrent = (trackingData?.status || 'PENDING') === step.key;
+                const isPast = ['COMPLETED'].includes(trackingData?.status || '') ||
+                  (['HOSPITAL_REACHED'].includes(trackingData?.status || '') && idx < 3) ||
+                  (['PATIENT_PICKED_UP', 'EN_ROUTE'].includes(trackingData?.status || '') && idx < 2);
+                return (
+                  <div
+                    key={step.key}
+                    className={`p-2.5 rounded-xl border text-center transition ${
+                      isCurrent
+                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 ring-1 ring-rose-500 font-bold'
+                        : isPast
+                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 font-semibold'
+                        : 'glass-panel text-slate-500 border-white/5'
+                    }`}
+                  >
+                    <div className="flex items-center justify-center gap-1">
+                      {isPast && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                      <span>{step.label}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Interactive Map of Patient and Assigned Ambulance */}
+          <div className="space-y-2">
+            <div className="flex justify-between items-center text-xs px-1">
+              <span className="text-slate-300 font-bold flex items-center gap-1.5">
+                <MapPin className="w-4 h-4 text-rose-500" /> Patient Location & Responding Ambulance Live Map
+              </span>
+              <span className="text-slate-400 text-[11px]">
+                {trackingData?.latitude ? `${trackingData.latitude.toFixed(4)}, ${trackingData.longitude.toFixed(4)}` : 'Pune'}
+              </span>
+            </div>
+
+            <div className="h-64 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
+              <PuneMap
+                center={trackingData?.latitude ? [trackingData.latitude, trackingData.longitude] : location}
+                selectedLocation={trackingData?.latitude ? [trackingData.latitude, trackingData.longitude] : location}
+                ambulances={
+                  trackingData?.amb_lat && trackingData?.amb_lng
+                    ? [
+                        {
+                          ambulance_id: trackingData.ambulance_code || 'AMB',
+                          type: trackingData.ambulance_type || 'ALS',
+                          current_lat: trackingData.amb_lat,
+                          current_lng: trackingData.amb_lng,
+                          status: trackingData.status || 'ASSIGNED',
+                        },
+                      ]
+                    : []
+                }
+                height="100%"
+                zoom={13}
+              />
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <button
               onClick={() => fetchTracking(activeEmergencyId)}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-rose-600/30 flex items-center gap-2"
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-rose-600/30 flex items-center gap-2 cursor-pointer"
             >
               <Clock className="w-4 h-4" /> Refresh Real-Time Status
             </button>
             <button
               onClick={() => setActiveEmergencyId(null)}
-              className="text-slate-400 hover:text-white text-xs font-medium px-3 py-2 transition"
+              className="text-slate-400 hover:text-white text-xs font-medium px-3 py-2 transition cursor-pointer"
             >
               Submit Another Request
             </button>
