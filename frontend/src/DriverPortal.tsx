@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
 import { PuneMap } from './PuneMap';
-import { Truck, Navigation, Phone, CheckCircle, LogOut, RefreshCw } from 'lucide-react';
+import {
+  Truck,
+  Navigation,
+  Phone,
+  CheckCircle,
+  LogOut,
+  RefreshCw,
+  Radio,
+  ExternalLink,
+  ArrowUpRight,
+} from 'lucide-react';
 
 export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user: any }> = ({
   token,
@@ -34,7 +44,6 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
     if (!assignment) return;
     try {
       await api.updateStatus(token, assignment.emergency_id, newStatus, `Driver updated status to ${newStatus}`);
-      alert(`Trip status updated to ${newStatus}`);
       fetchAssignment();
     } catch (err) {
       alert('Failed to update status');
@@ -57,99 +66,122 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
     }
   };
 
+  const statusLifecycle = [
+    { id: 'EN_ROUTE', label: 'Ambulance En Route', color: 'bg-blue-600 hover:bg-blue-500' },
+    { id: 'PATIENT_PICKED_UP', label: 'Patient Picked Up', color: 'bg-amber-600 hover:bg-amber-500' },
+    { id: 'HOSPITAL_REACHED', label: 'Hospital Reached', color: 'bg-purple-600 hover:bg-purple-500' },
+    { id: 'COMPLETED', label: 'Trip Completed', color: 'bg-emerald-600 hover:bg-emerald-500' },
+  ];
+
   return (
-    <div className="min-h-screen bg-gray-100 flex flex-col max-w-lg mx-auto shadow-xl border-x">
-      {/* Driver Header */}
-      <header className="bg-slate-900 text-white p-4 flex justify-between items-center">
-        <div className="flex items-center gap-2">
-          <Truck className="w-5 h-5 text-blue-400" />
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col max-w-md mx-auto shadow-2xl border-x border-white/5 font-sans">
+      {/* Top Driver Header */}
+      <header className="glass-panel p-4 flex justify-between items-center border-b border-white/10 sticky top-0 z-20">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+            <Truck className="w-5 h-5" />
+          </div>
           <div>
-            <h1 className="font-bold text-sm leading-tight">Driver Unit: {user?.fullName || 'Driver'}</h1>
-            <span className="text-[10px] text-slate-400">Ambulance Active Duty</span>
+            <h1 className="font-black text-sm text-white tracking-tight">{user?.fullName || 'Driver'}</h1>
+            <span className="text-[10px] text-blue-400 font-bold tracking-wider uppercase block flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Unit Active Duty
+            </span>
           </div>
         </div>
         <button
           onClick={onLogout}
-          className="text-slate-400 hover:text-white p-1 rounded text-xs flex items-center gap-1"
+          className="text-slate-400 hover:text-white p-2 rounded-xl glass-card transition"
+          title="Sign Out"
         >
           <LogOut className="w-4 h-4" />
         </button>
       </header>
 
-      {/* Main Content */}
+      {/* Main Content Area */}
       <div className="flex-1 p-4 space-y-4">
-        {/* GPS Broadcast Bar */}
-        <div className="bg-white p-3 rounded-lg border shadow-sm flex justify-between items-center text-xs">
+        {/* Live GPS Broadcast Card */}
+        <div className="glass-panel p-3.5 rounded-2xl border border-white/10 flex justify-between items-center shadow-lg">
           <div>
-            <span className="text-gray-500 block text-[10px] uppercase">My Vehicle Location</span>
-            <span className="font-semibold text-gray-800">
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block flex items-center gap-1">
+              <Radio className="w-3 h-3 text-rose-500 animate-pulse" /> Vehicle Telemetry
+            </span>
+            <span className="font-mono text-xs font-bold text-slate-200">
               {driverLocation[0].toFixed(4)}, {driverLocation[1].toFixed(4)}
             </span>
           </div>
           <button
             onClick={handleSendGPS}
-            className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-3 py-1.5 rounded flex items-center gap-1 font-semibold"
+            className="bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-blue-600/30"
           >
             <Navigation className="w-3.5 h-3.5" /> Broadcast GPS
           </button>
         </div>
 
-        {/* Assignment Card */}
+        {/* Active Assignment Card */}
         {assignment ? (
-          <div className="bg-white rounded-xl border-2 border-blue-500 p-4 shadow-sm space-y-4">
-            <div className="flex justify-between items-center border-b pb-2">
+          <div className="glass-panel rounded-3xl border-2 border-blue-500/60 p-5 shadow-2xl space-y-4 relative overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+            <div className="flex justify-between items-start border-b border-white/10 pb-3">
               <div>
-                <span className="text-[10px] font-bold text-blue-600 uppercase">Active Assignment</span>
-                <h2 className="text-base font-bold text-gray-900">{assignment.emergency_id}</h2>
+                <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest block">
+                  ACTIVE MISSION ASSIGNED
+                </span>
+                <h2 className="text-xl font-black text-white">{assignment.emergency_id}</h2>
               </div>
-              <span className="bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded text-xs">
+              <span className="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/40 animate-pulse">
                 {assignment.status}
               </span>
             </div>
 
-            {/* Emergency Info */}
+            {/* Patient & Incident Info */}
             <div className="space-y-2 text-xs">
-              <div className="bg-gray-50 p-2.5 rounded">
-                <span className="text-gray-400 text-[10px] uppercase block">Emergency Details</span>
-                <span className="font-bold text-gray-800 text-sm block">
-                  {assignment.emergency_type} ({assignment.severity})
+              <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1">
+                <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
+                  Incident Severity & Type
                 </span>
-                <span className="text-gray-600 block mt-0.5">
-                  Patient: {assignment.patient_name || 'Anonymous'}
-                </span>
+                <div className="flex justify-between items-center">
+                  <strong className="text-rose-400 text-sm font-black">
+                    {assignment.emergency_type} ({assignment.severity})
+                  </strong>
+                  <span className="text-slate-300 font-semibold">{assignment.patient_name || 'Anonymous Patient'}</span>
+                </div>
                 {assignment.contact_number && (
-                  <span className="text-blue-600 font-medium flex items-center gap-1 mt-1">
-                    <Phone className="w-3 h-3" /> {assignment.contact_number}
-                  </span>
+                  <a
+                    href={`tel:${assignment.contact_number}`}
+                    className="text-blue-400 font-bold flex items-center gap-1.5 pt-1 hover:underline"
+                  >
+                    <Phone className="w-3.5 h-3.5" /> {assignment.contact_number}
+                  </a>
                 )}
               </div>
 
-              <div className="bg-gray-50 p-2.5 rounded">
-                <span className="text-gray-400 text-[10px] uppercase block">Patient Location</span>
-                <span className="font-semibold text-gray-800 block">
-                  {assignment.address || 'Pune Area'}
+              <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1.5">
+                <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
+                  Patient Location in Pune
                 </span>
+                <span className="text-white font-bold block">{assignment.address || 'Pune Area'}</span>
                 <a
                   href={`https://www.google.com/maps/search/?api=1&query=${assignment.latitude},${assignment.longitude}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-blue-600 hover:underline flex items-center gap-1 mt-1 font-medium"
+                  className="inline-flex items-center gap-1 text-xs font-bold text-blue-400 hover:text-blue-300 pt-1"
                 >
-                  <Navigation className="w-3 h-3" /> Open in Google Maps
+                  Navigate in Google Maps <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
 
               {assignment.hospital_name && (
-                <div className="bg-gray-50 p-2.5 rounded">
-                  <span className="text-gray-400 text-[10px] uppercase block">Destination Hospital</span>
-                  <span className="font-bold text-gray-800">{assignment.hospital_name}</span>
-                  <span className="text-gray-500 block text-[11px]">{assignment.hospital_phone}</span>
+                <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1">
+                  <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
+                    Assigned Destination Hospital
+                  </span>
+                  <strong className="text-white block text-sm">{assignment.hospital_name}</strong>
+                  <span className="text-slate-400 text-[11px] block">{assignment.hospital_phone}</span>
                 </div>
               )}
             </div>
 
-            {/* Map Preview */}
-            <div className="h-44 rounded overflow-hidden">
+            {/* Mini Map View */}
+            <div className="h-44 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
               <PuneMap
                 center={[assignment.latitude, assignment.longitude]}
                 selectedLocation={[assignment.latitude, assignment.longitude]}
@@ -158,49 +190,43 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
               />
             </div>
 
-            {/* Status Update Actions */}
-            <div className="space-y-2 pt-2 border-t">
-              <span className="text-[10px] font-bold text-gray-500 uppercase block">Update Trip Progress</span>
-              <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
-                <button
-                  onClick={() => handleUpdateStatus('EN_ROUTE')}
-                  className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded text-center"
-                >
-                  Ambulance En Route
-                </button>
-                <button
-                  onClick={() => handleUpdateStatus('PATIENT_PICKED_UP')}
-                  className="p-2 bg-amber-600 hover:bg-amber-700 text-white rounded text-center"
-                >
-                  Patient Picked Up
-                </button>
-                <button
-                  onClick={() => handleUpdateStatus('HOSPITAL_REACHED')}
-                  className="p-2 bg-purple-600 hover:bg-purple-700 text-white rounded text-center"
-                >
-                  Hospital Reached
-                </button>
-                <button
-                  onClick={() => handleUpdateStatus('COMPLETED')}
-                  className="p-2 bg-green-600 hover:bg-green-700 text-white rounded text-center flex items-center justify-center gap-1"
-                >
-                  <CheckCircle className="w-3.5 h-3.5" /> Trip Completed
-                </button>
+            {/* Trip Lifecycle Progress Actions */}
+            <div className="space-y-2 pt-2 border-t border-white/10">
+              <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">
+                Update Trip Lifecycle Progress
+              </span>
+              <div className="grid grid-cols-2 gap-2 text-xs font-bold">
+                {statusLifecycle.map((st) => (
+                  <button
+                    key={st.id}
+                    onClick={() => handleUpdateStatus(st.id)}
+                    className={`p-3 rounded-xl text-white transition text-center shadow-lg flex items-center justify-center gap-1.5 ${st.color} ${
+                      assignment.status === st.id ? 'ring-2 ring-white font-black' : ''
+                    }`}
+                  >
+                    <span>{st.label}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
+                  </button>
+                ))}
               </div>
             </div>
           </div>
         ) : (
-          <div className="bg-white rounded-xl p-8 border text-center space-y-3">
-            <CheckCircle className="w-10 h-10 text-green-500 mx-auto" />
-            <h3 className="font-bold text-gray-800 text-sm">No Active Assignment</h3>
-            <p className="text-xs text-gray-500">
-              You are currently on standby. The dispatcher will assign emergency trips to your unit based on proximity and priority.
-            </p>
+          <div className="glass-panel rounded-3xl p-8 border border-white/10 text-center space-y-4 shadow-xl my-8">
+            <div className="w-14 h-14 rounded-full bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center mx-auto text-emerald-400">
+              <CheckCircle className="w-7 h-7" />
+            </div>
+            <div>
+              <h3 className="font-bold text-white text-base">Vehicle on Standby</h3>
+              <p className="text-xs text-slate-400 mt-1">
+                You are currently available in the Pune fleet registry. The C++ dispatch engine will recommend your unit based on distance & triage priority.
+              </p>
+            </div>
             <button
               onClick={fetchAssignment}
-              className="mt-2 text-xs text-blue-600 hover:underline flex items-center gap-1 mx-auto"
+              className="glass-card hover:bg-white/10 text-slate-300 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 mx-auto transition"
             >
-              <RefreshCw className="w-3 h-3" /> Check for updates
+              <RefreshCw className="w-3.5 h-3.5" /> Check for New Mission
             </button>
           </div>
         )}
