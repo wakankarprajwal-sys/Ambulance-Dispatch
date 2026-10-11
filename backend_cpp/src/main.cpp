@@ -95,6 +95,51 @@ static bool requireAuth(const HttpRequest& req, HttpResponse& res,
     }
 }
 
+// ── Pune Operational Service Area Boundary ──────────────────────────────────
+// Configurable polygonal service boundary encompassing Pune Municipal Corporation (PMC),
+// Pimpri-Chinchwad Municipal Corporation (PCMC), and contiguous suburban hubs (Hinjewadi,
+// Wakad, Baner, Aundh, Kothrud, Warje, Katraj, Hadapsar, Magarpatta, Viman Nagar, Kharadi,
+// Wagholi, Bhosari, Moshi, Nigdi, Ravet).
+struct GeoCoord { double lat; double lng; };
+
+static const std::vector<GeoCoord> PUNE_SERVICE_AREA_POLYGON = {
+    {18.6750, 73.8400}, // Moshi / North PCMC
+    {18.6600, 73.9000}, // Charholi / Alandi Road
+    {18.6100, 73.9700}, // Wagholi / Keshav Nagar East
+    {18.5550, 73.9850}, // Kharadi / Manjari
+    {18.5050, 73.9800}, // Hadapsar / Fursungi
+    {18.4500, 73.9100}, // Kondhwa / Undri
+    {18.4150, 73.8550}, // Katraj / Ambegaon South
+    {18.4450, 73.8050}, // Dhayari / Narhe
+    {18.4750, 73.7650}, // Warje / Uttam Nagar
+    {18.5200, 73.7400}, // Bavdhan / Pirangut pass
+    {18.5950, 73.7150}, // Hinjewadi Phase 3 / Marunji
+    {18.6500, 73.7300}, // Ravet / Kiwale North-West
+    {18.6700, 73.7800}, // Nigdi / Chikhali
+    {18.6750, 73.8400}  // Loop back to start
+};
+
+// Point-in-polygon test (ray casting algorithm)
+static bool isInsidePuneServiceArea(double lat, double lng) {
+    // Quick outer bounding box rejection
+    if (lat < 18.40 || lat > 18.70 || lng < 73.70 || lng > 74.02) {
+        return false;
+    }
+    bool inside = false;
+    size_t n = PUNE_SERVICE_AREA_POLYGON.size();
+    for (size_t i = 0, j = n - 1; i < n; j = i++) {
+        double lat_i = PUNE_SERVICE_AREA_POLYGON[i].lat;
+        double lng_i = PUNE_SERVICE_AREA_POLYGON[i].lng;
+        double lat_j = PUNE_SERVICE_AREA_POLYGON[j].lat;
+        double lng_j = PUNE_SERVICE_AREA_POLYGON[j].lng;
+
+        bool intersect = ((lat_i > lat) != (lat_j > lat)) &&
+                         (lng < (lng_j - lng_i) * (lat - lat_i) / (lat_j - lat_i) + lng_i);
+        if (intersect) inside = !inside;
+    }
+    return inside;
+}
+
 // ── Nearest graph node ────────────────────────────────────────────────────────
 static std::string nearestNode(const Graph& g, double lat, double lng) {
     const char* ids[] = {"N01","N02","N03","N04","N05","N06","N07","N08","N09","N10",
@@ -142,8 +187,9 @@ static void createEmergencyRequest(const json& body, const std::string& source,
     std::string addInfo  = body.value("additionalInfo", "");
     bool gps             = body.value("locationFromGPS", false);
 
-    if (lat < 17.5 || lat > 19.5 || lng < 73.0 || lng > 75.0) {
-        badRequest(res, "Coordinates appear outside the Pune service area"); return;
+    if (!isInsidePuneServiceArea(lat, lng)) {
+        badRequest(res, "Sorry, ambulance booking is currently available only within our Pune service area.");
+        return;
     }
 
     std::string nodeId = nearestNode(ems.getGraph(), lat, lng);
