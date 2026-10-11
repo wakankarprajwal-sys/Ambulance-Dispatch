@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from './api';
 import { PuneMap } from './PuneMap';
+import { useToast } from './ToastContext';
 import {
   Truck,
   Navigation,
@@ -11,6 +12,8 @@ import {
   Radio,
   ExternalLink,
   ArrowUpRight,
+  Loader2,
+  CheckCircle2,
 } from 'lucide-react';
 
 export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user: any }> = ({
@@ -18,8 +21,12 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
   onLogout,
   user,
 }) => {
+  const { toast } = useToast();
   const [assignment, setAssignment] = useState<any | null>(null);
   const [driverLocation, setDriverLocation] = useState<[number, number]>([18.5308, 73.8475]);
+  const [updatingStatus, setUpdatingStatus] = useState<string | null>(null);
+  const [broadcastingGps, setBroadcastingGps] = useState(false);
+  const [lastTelemetrySync, setLastTelemetrySync] = useState<string>('');
 
   const fetchAssignment = async () => {
     try {
@@ -29,68 +36,117 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
       } else {
         setAssignment(null);
       }
+      setLastTelemetrySync(new Date().toLocaleTimeString());
     } catch (err) {
-      console.error(err);
+      console.error('Error fetching driver assignment', err);
     }
   };
 
   useEffect(() => {
     fetchAssignment();
-    const interval = setInterval(fetchAssignment, 10000);
+    const interval = setInterval(fetchAssignment, 6000);
     return () => clearInterval(interval);
   }, []);
 
   const handleUpdateStatus = async (newStatus: string) => {
-    if (!assignment) return;
+    if (!assignment || updatingStatus) return;
+    setUpdatingStatus(newStatus);
     try {
       await api.updateStatus(token, assignment.emergency_id, newStatus, `Driver updated status to ${newStatus}`);
-      fetchAssignment();
+      toast({
+        type: 'success',
+        title: 'Mission Status Updated',
+        message: `Incident ${assignment.emergency_id} transitioned to ${newStatus}.`,
+      });
+      await fetchAssignment();
     } catch (err) {
-      alert('Failed to update status');
+      toast({
+        type: 'error',
+        title: 'Status Update Failed',
+        message: 'Could not record status with dispatch server. Check network connection.',
+      });
+    } finally {
+      setUpdatingStatus(null);
     }
   };
 
   const handleSendGPS = () => {
-    if ('geolocation' in navigator) {
-      navigator.geolocation.getCurrentPosition(async (pos) => {
-        setDriverLocation([pos.coords.latitude, pos.coords.longitude]);
-        try {
-          await api.updateDriverLocation(token, pos.coords.latitude, pos.coords.longitude);
-          alert('GPS location updated to dispatch');
-        } catch (err) {
-          console.error(err);
-        }
+    if (!('geolocation' in navigator)) {
+      toast({
+        type: 'error',
+        title: 'GPS Unavailable',
+        message: 'Browser Geolocation API is not supported on this device.',
       });
-    } else {
-      alert('Geolocation not supported');
+      return;
     }
+
+    setBroadcastingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        setDriverLocation([lat, lng]);
+        try {
+          await api.updateDriverLocation(token, lat, lng);
+          toast({
+            type: 'success',
+            title: 'Telemetry Broadcast',
+            message: `Current coordinates (${lat.toFixed(4)}, ${lng.toFixed(4)}) synced with Pune dispatch map.`,
+          });
+        } catch (err) {
+          toast({
+            type: 'error',
+            title: 'Sync Error',
+            message: 'Failed to upload telemetry to C++ dispatch server.',
+          });
+        } finally {
+          setBroadcastingGps(false);
+        }
+      },
+      () => {
+        setBroadcastingGps(false);
+        toast({
+          type: 'error',
+          title: 'Permission Denied',
+          message: 'Unable to access device GPS coordinates. Permission was rejected or timed out.',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
   };
 
+  // Structured lifecycle workflow
   const statusLifecycle = [
-    { id: 'EN_ROUTE', label: 'Ambulance En Route', color: 'bg-blue-600 hover:bg-blue-500' },
-    { id: 'PATIENT_PICKED_UP', label: 'Patient Picked Up', color: 'bg-amber-600 hover:bg-amber-500' },
-    { id: 'HOSPITAL_REACHED', label: 'Hospital Reached', color: 'bg-purple-600 hover:bg-purple-500' },
-    { id: 'COMPLETED', label: 'Trip Completed', color: 'bg-emerald-600 hover:bg-emerald-500' },
+    { id: 'EN_ROUTE', label: '1. En Route to Patient', desc: 'Departing station for patient pickup', color: 'from-blue-600 to-indigo-600' },
+    { id: 'PATIENT_PICKED_UP', label: '2. Patient Picked Up', desc: 'Patient boarded ambulance safely', color: 'from-amber-600 to-orange-600' },
+    { id: 'HOSPITAL_REACHED', label: '3. Hospital Reached', desc: 'Arrived at emergency triage hospital', color: 'from-purple-600 to-violet-600' },
+    { id: 'COMPLETED', label: '4. Mission Completed', desc: 'Patient admitted & unit available', color: 'from-emerald-600 to-teal-600' },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col max-w-md mx-auto shadow-2xl border-x border-white/5 font-sans">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col max-w-lg mx-auto shadow-2xl border-x border-white/5 font-sans">
       {/* Top Driver Header */}
-      <header className="glass-panel p-4 flex justify-between items-center border-b border-white/10 sticky top-0 z-20">
+      <header className="glass-panel p-4 flex justify-between items-center border-b border-white/10 sticky top-0 z-20 backdrop-blur-xl">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-500/30 flex items-center justify-center text-blue-400">
+          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-600 border border-blue-400/30 flex items-center justify-center text-white shadow-lg shadow-blue-500/20">
             <Truck className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="font-black text-sm text-white tracking-tight">{user?.fullName || 'Driver'}</h1>
-            <span className="text-[10px] text-blue-400 font-bold tracking-wider uppercase block flex items-center gap-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span> Unit Active Duty
+            <div className="flex items-center gap-2">
+              <h1 className="font-black text-sm text-white tracking-tight">{user?.fullName || 'Ambulance Driver'}</h1>
+              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40">
+                DUTY ACTIVE
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-400 font-medium block">
+              Vehicle telemetry linked &bull; Unit ready
             </span>
           </div>
         </div>
+
         <button
           onClick={onLogout}
-          className="text-slate-400 hover:text-white p-2 rounded-xl glass-card transition"
+          className="text-slate-400 hover:text-white p-2.5 rounded-xl glass-card transition border border-white/10 hover:border-rose-500/40"
           title="Sign Out"
         >
           <LogOut className="w-4 h-4" />
@@ -100,32 +156,43 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
       {/* Main Content Area */}
       <div className="flex-1 p-4 space-y-4">
         {/* Live GPS Broadcast Card */}
-        <div className="glass-panel p-3.5 rounded-2xl border border-white/10 flex justify-between items-center shadow-lg">
+        <div className="glass-panel p-4 rounded-2xl border border-white/10 flex justify-between items-center shadow-lg">
           <div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block flex items-center gap-1">
-              <Radio className="w-3 h-3 text-rose-500 animate-pulse" /> Vehicle Telemetry
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider block flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-rose-500 animate-pulse" /> Live Telemetry
             </span>
-            <span className="font-mono text-xs font-bold text-slate-200">
-              {driverLocation[0].toFixed(4)}, {driverLocation[1].toFixed(4)}
+            <span className="font-mono text-xs font-bold text-slate-200 block pt-0.5">
+              {driverLocation[0].toFixed(5)}, {driverLocation[1].toFixed(5)}
             </span>
+            {lastTelemetrySync && (
+              <span className="text-[10px] text-slate-500 block">Synced: {lastTelemetrySync}</span>
+            )}
           </div>
+
           <button
             onClick={handleSendGPS}
-            className="bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs px-3.5 py-2 rounded-xl transition flex items-center gap-1.5 shadow-lg shadow-blue-600/30"
+            disabled={broadcastingGps}
+            className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl transition flex items-center gap-2 shadow-lg shadow-blue-600/30 cursor-pointer active:scale-95"
           >
-            <Navigation className="w-3.5 h-3.5" /> Broadcast GPS
+            {broadcastingGps ? (
+              <Loader2 className="w-4 h-4 animate-spin text-white" />
+            ) : (
+              <Navigation className="w-4 h-4" />
+            )}
+            <span>{broadcastingGps ? 'Broadcasting...' : 'Broadcast GPS'}</span>
           </button>
         </div>
 
         {/* Active Assignment Card */}
         {assignment ? (
-          <div className="glass-panel rounded-3xl border-2 border-blue-500/60 p-5 shadow-2xl space-y-4 relative overflow-hidden animate-in fade-in zoom-in-95 duration-300">
+          <div className="glass-panel rounded-3xl border-2 border-blue-500/50 p-5 shadow-2xl space-y-4 relative overflow-hidden animate-in fade-in zoom-in-95 duration-300">
             <div className="flex justify-between items-start border-b border-white/10 pb-3">
               <div>
-                <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest block">
-                  ACTIVE MISSION ASSIGNED
+                <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest block flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-blue-500 animate-ping" />
+                  ASSIGNED MISSION
                 </span>
-                <h2 className="text-xl font-black text-white">{assignment.emergency_id}</h2>
+                <h2 className="text-xl font-black text-white pt-0.5">{assignment.emergency_id}</h2>
               </div>
               <span className="px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/40 animate-pulse">
                 {assignment.status}
@@ -134,43 +201,45 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
 
             {/* Patient & Incident Info */}
             <div className="space-y-2 text-xs">
-              <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1">
+              <div className="glass-card p-3.5 rounded-2xl border border-white/5 space-y-1">
                 <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
-                  Incident Severity & Type
+                  Patient & Medical Triage
                 </span>
                 <div className="flex justify-between items-center">
                   <strong className="text-rose-400 text-sm font-black">
                     {assignment.emergency_type} ({assignment.severity})
                   </strong>
-                  <span className="text-slate-300 font-semibold">{assignment.patient_name || 'Anonymous Patient'}</span>
+                  <span className="text-slate-200 font-bold">{assignment.patient_name || 'Emergency Patient'}</span>
                 </div>
                 {assignment.contact_number && (
                   <a
                     href={`tel:${assignment.contact_number}`}
-                    className="text-blue-400 font-bold flex items-center gap-1.5 pt-1 hover:underline"
+                    className="text-blue-400 font-bold flex items-center gap-1.5 pt-1.5 hover:underline"
                   >
-                    <Phone className="w-3.5 h-3.5" /> {assignment.contact_number}
+                    <Phone className="w-3.5 h-3.5" /> Call Patient: {assignment.contact_number}
                   </a>
                 )}
               </div>
 
-              <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1.5">
+              <div className="glass-card p-3.5 rounded-2xl border border-white/5 space-y-1.5">
                 <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
-                  Patient Location in Pune
+                  Pickup Landmark & Coordinates
                 </span>
-                <span className="text-white font-bold block">{assignment.address || 'Pune Area'}</span>
+                <span className="text-white font-bold block text-sm leading-snug">
+                  {assignment.address || 'Pune Area'}
+                </span>
                 <a
-                  href={`https://www.google.com/maps/search/?api=1&query=${assignment.latitude},${assignment.longitude}`}
+                  href={`https://www.google.com/maps/dir/?api=1&destination=${assignment.latitude},${assignment.longitude}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-bold text-blue-400 hover:text-blue-300 pt-1"
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-400 hover:text-blue-300 pt-1"
                 >
-                  Navigate in Google Maps <ExternalLink className="w-3.5 h-3.5" />
+                  <Navigation className="w-3.5 h-3.5" /> Open Turn-by-Turn in Google Maps <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
 
               {assignment.hospital_name && (
-                <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-1">
+                <div className="glass-card p-3.5 rounded-2xl border border-white/5 space-y-1">
                   <span className="text-slate-400 text-[10px] font-bold uppercase tracking-wider block">
                     Assigned Destination Hospital
                   </span>
@@ -180,21 +249,21 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
               )}
 
               {/* Dijkstra Closest Distance Telemetry */}
-              <div className="glass-card p-3 rounded-2xl border border-blue-500/30 bg-blue-950/20 space-y-1">
-                <span className="text-blue-300 text-[10px] font-black uppercase tracking-wider block flex items-center gap-1">
+              <div className="glass-card p-3.5 rounded-2xl border border-blue-500/30 bg-blue-950/20 space-y-2">
+                <span className="text-blue-300 text-[10px] font-black uppercase tracking-wider block flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-blue-400 animate-ping"></span>
-                  C++ Dijkstra Shortest Road Distance Telemetry
+                  C++ Dijkstra Road Network Telemetry
                 </span>
-                <div className="flex justify-between items-center text-xs">
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Closest Road Distance:</span>
-                    <strong className="text-white text-sm">
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="bg-slate-900/60 p-2 rounded-xl border border-white/5">
+                    <span className="text-slate-400 block text-[10px]">Road Distance:</span>
+                    <strong className="text-white text-base">
                       {assignment.dijkstra_distance_km ? `${assignment.dijkstra_distance_km} km` : `${assignment.distance_km || 0} km`}
                     </strong>
                   </div>
-                  <div>
-                    <span className="text-slate-400 block text-[11px]">Estimated Travel Time:</span>
-                    <strong className="text-blue-400 text-sm">
+                  <div className="bg-slate-900/60 p-2 rounded-xl border border-white/5">
+                    <span className="text-slate-400 block text-[10px]">Estimated ETA:</span>
+                    <strong className="text-blue-400 text-base">
                       {assignment.dijkstra_eta_minutes ? `${assignment.dijkstra_eta_minutes} mins` : `${assignment.eta_minutes || 0} mins`}
                     </strong>
                   </div>
@@ -207,7 +276,7 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
               <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
                 Live Route & Patient Pin Map
               </span>
-              <div className="h-56 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
+              <div className="h-60 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
                 <PuneMap
                   center={[assignment.latitude, assignment.longitude]}
                   selectedLocation={[assignment.latitude, assignment.longitude]}
@@ -223,28 +292,45 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
                   routePath={assignment.routePath || []}
                   height="100%"
                   zoom={13}
+                  isDraggableMarker={false}
                 />
               </div>
             </div>
 
             {/* Trip Lifecycle Progress Actions */}
-            <div className="space-y-2 pt-2 border-t border-white/10">
+            <div className="space-y-2.5 pt-2 border-t border-white/10">
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block">
-                Update Trip Lifecycle Progress
+                Advance Mission Status
               </span>
-              <div className="grid grid-cols-2 gap-2 text-xs font-bold">
-                {statusLifecycle.map((st) => (
-                  <button
-                    key={st.id}
-                    onClick={() => handleUpdateStatus(st.id)}
-                    className={`p-3 rounded-xl text-white transition text-center shadow-lg flex items-center justify-center gap-1.5 ${st.color} ${
-                      assignment.status === st.id ? 'ring-2 ring-white font-black' : ''
-                    }`}
-                  >
-                    <span>{st.label}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 opacity-70" />
-                  </button>
-                ))}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-bold">
+                {statusLifecycle.map((st) => {
+                  const isCurrent = assignment.status === st.id;
+                  const isLoading = updatingStatus === st.id;
+                  return (
+                    <button
+                      key={st.id}
+                      onClick={() => handleUpdateStatus(st.id)}
+                      disabled={isLoading}
+                      className={`p-3.5 rounded-2xl text-white transition text-left shadow-lg border relative flex flex-col justify-between cursor-pointer ${
+                        isCurrent
+                          ? 'bg-gradient-to-r from-blue-700 to-indigo-700 border-white/40 ring-2 ring-white/60'
+                          : 'glass-card border-white/10 hover:border-white/30'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-extrabold text-sm">{st.label}</span>
+                        {isLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-white" />
+                        ) : isCurrent ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        ) : (
+                          <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                      </div>
+                      <span className="text-[10px] text-slate-400 font-normal pt-1">{st.desc}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -255,15 +341,18 @@ export const DriverPortal: React.FC<{ token: string; onLogout: () => void; user:
             </div>
             <div>
               <h3 className="font-bold text-white text-base">Vehicle on Standby</h3>
-              <p className="text-xs text-slate-400 mt-1">
-                You are currently available in the Pune fleet registry. The C++ dispatch engine will recommend your unit based on distance & triage priority.
+              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                Unit is available in Pune fleet registry. The C++ dispatch engine will recommend this vehicle based on Dijkstra distance and emergency priority.
               </p>
             </div>
             <button
-              onClick={fetchAssignment}
-              className="glass-card hover:bg-white/10 text-slate-300 font-bold px-4 py-2 rounded-xl text-xs flex items-center gap-1.5 mx-auto transition"
+              onClick={() => {
+                fetchAssignment();
+                toast({ type: 'info', title: 'Checking Missions', message: 'Checked latest dispatch queue.' });
+              }}
+              className="glass-card hover:bg-white/10 text-slate-200 font-bold px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 mx-auto transition cursor-pointer border border-white/10 shadow-lg"
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Check for New Mission
+              <RefreshCw className="w-3.5 h-3.5 text-blue-400" /> Check for New Mission
             </button>
           </div>
         )}

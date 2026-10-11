@@ -4,6 +4,7 @@ import { PuneMap } from './PuneMap';
 import { searchPunePlaces, reverseGeocodePune } from './placesService';
 import type { PlaceSuggestion } from './placesService';
 import { isPointInPuneServiceArea, OUT_OF_SERVICE_MESSAGE } from './serviceArea';
+import { useToast } from './ToastContext';
 import {
   AlertCircle,
   PhoneCall,
@@ -25,9 +26,14 @@ import {
   X,
   AlertTriangle,
   Move,
+  Radar,
+  Building2,
+  RotateCcw,
+  Radio,
 } from 'lucide-react';
 
 export const PatientPortal: React.FC = () => {
+  const { toast } = useToast();
   const [patientName, setPatientName] = useState('');
   const [contactNumber, setContactNumber] = useState('');
   const [address, setAddress] = useState('Shivajinagar, Central Pune');
@@ -39,6 +45,7 @@ export const PatientPortal: React.FC = () => {
   const [activeEmergencyId, setActiveEmergencyId] = useState<string | null>(null);
   const [trackingData, setTrackingData] = useState<any | null>(null);
   const [trackInputId, setTrackInputId] = useState('');
+  const [lastUpdated, setLastUpdated] = useState<string>('');
 
   // Search & Places Autocomplete state
   const [searchQuery, setSearchQuery] = useState('');
@@ -105,6 +112,18 @@ export const PatientPortal: React.FC = () => {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Periodic polling for active emergency status
+  useEffect(() => {
+    if (!activeEmergencyId) return;
+
+    fetchTracking(activeEmergencyId);
+    const interval = setInterval(() => {
+      fetchTracking(activeEmergencyId);
+    }, 4500);
+
+    return () => clearInterval(interval);
+  }, [activeEmergencyId]);
+
   // GPS Detection Handler
   const requestGPS = () => {
     setGpsError(null);
@@ -138,6 +157,7 @@ export const PatientPortal: React.FC = () => {
           setGpsError(OUT_OF_SERVICE_MESSAGE);
         } else {
           setGpsError(null);
+          toast({ type: 'success', title: 'Location Acquired', message: 'Accurate GPS coordinates identified inside Pune service area.' });
         }
         setGpsLoading(false);
       },
@@ -195,6 +215,8 @@ export const PatientPortal: React.FC = () => {
   // SOS Emergency Booking Submission
   const handleSOS = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return; // Prevent duplicate submissions
+
     setBookingError(null);
 
     // Front-end service area validation check
@@ -225,9 +247,11 @@ export const PatientPortal: React.FC = () => {
 
       if (res.emergencyId) {
         setActiveEmergencyId(res.emergencyId);
+        toast({ type: 'success', title: 'Request Transmitted', message: `Emergency incident ${res.emergencyId} logged with Pune EMS dispatch.` });
         fetchTracking(res.emergencyId);
       } else if (res.error) {
         setBookingError(res.error);
+        toast({ type: 'error', title: 'Request Rejected', message: res.error });
       } else {
         setBookingError('Server returned unexpected response. Please try again.');
       }
@@ -244,6 +268,7 @@ export const PatientPortal: React.FC = () => {
     try {
       const res = await api.trackEmergency(id);
       setTrackingData(res);
+      setLastUpdated(new Date().toLocaleTimeString());
     } catch (err) {
       console.error('Failed to fetch tracking data', err);
     }
@@ -257,20 +282,30 @@ export const PatientPortal: React.FC = () => {
     { id: 'OTHER', label: 'General Medical', icon: Stethoscope, color: 'from-emerald-500 to-teal-600', ring: 'ring-emerald-500' },
   ];
 
+  // Visual status lifecycle helpers
+  const currentStatus = trackingData?.status || 'PENDING';
+  const isSearchingAmbulance = currentStatus === 'PENDING' || currentStatus === 'AWAITING_DISPATCH';
+  const isAssigned = currentStatus === 'ASSIGNED';
+  const isEnRoute = currentStatus === 'EN_ROUTE';
+  const isArrived = currentStatus === 'ARRIVED' || currentStatus === 'PATIENT_PICKED_UP';
+  const isTransporting = currentStatus === 'HOSPITAL_REACHED' || currentStatus === 'TRANSPORTING';
+  const isCompleted = currentStatus === 'COMPLETED';
+  const isCancelled = currentStatus === 'CANCELLED';
+
   return (
     <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
       {/* Top Banner Notice */}
-      <div className="glass-card rounded-2xl p-4 border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 flex items-center justify-between gap-4">
+      <div className="glass-card rounded-2xl p-4 border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 flex items-center justify-between gap-4 shadow-xl">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center flex-shrink-0">
             <ShieldCheck className="w-5 h-5 text-amber-400" />
           </div>
           <div className="text-xs">
             <span className="font-bold text-amber-300 block text-sm">
-              Pune Operational Emergency Dispatch Prototype
+              Pune Operational Emergency Dispatch Command
             </span>
             <span className="text-slate-400">
-              C++ Dijkstra shortest-path engine active for PMC, PCMC, and suburban Pune. For real emergencies in India, dial <strong className="text-white">112</strong>.
+              Active Dijkstra routing on Pune graph network (PMC & PCMC). For critical emergencies in India, dial <strong className="text-white">112</strong>.
             </span>
           </div>
         </div>
@@ -284,158 +319,271 @@ export const PatientPortal: React.FC = () => {
         </div>
       </div>
 
-      {/* Active Incident Tracking Screen (Confirmed Booking) */}
+      {/* ========================================================================= */}
+      {/* DEDICATED REAL-TIME BOOKING TRACKING SCREEN */}
+      {/* ========================================================================= */}
       {activeEmergencyId && (
-        <div className="glass-panel border-2 border-rose-500/60 rounded-3xl p-6 md:p-8 shadow-2xl relative overflow-hidden space-y-6 animate-in fade-in zoom-in-95 duration-300">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-rose-600/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
+          {/* Main Status Header Card */}
+          <div className="glass-panel border-2 border-slate-700/60 rounded-3xl p-6 md:p-8 shadow-2xl relative overflow-hidden space-y-6">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/10 pb-6">
+              <div className="flex items-center gap-4">
+                {/* Stage-Specific Hero Icon / Animation */}
+                {isCompleted ? (
+                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 checkmark-bounce">
+                    <CheckCircle2 className="w-8 h-8" />
+                  </div>
+                ) : isCancelled ? (
+                  <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+                    <X className="w-8 h-8" />
+                  </div>
+                ) : isSearchingAmbulance ? (
+                  <div className="relative w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 overflow-hidden">
+                    <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-amber-400/20 to-transparent radar-spinner" />
+                    <Radar className="w-7 h-7 relative z-10" />
+                  </div>
+                ) : (
+                  <div className="w-14 h-14 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+                    <Ambulance className="w-7 h-7 animate-pulse" />
+                  </div>
+                )}
 
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/10 pb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center">
-                <Ambulance className="w-6 h-6 text-rose-400" />
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-black text-rose-400 tracking-wider uppercase block">
+                      INCIDENT REFERENCE
+                    </span>
+                    <span className="text-[10px] font-mono bg-white/10 px-2 py-0.5 rounded text-slate-300">
+                      {activeEmergencyId}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl font-black text-white tracking-tight">
+                    {isSearchingAmbulance && 'Finding Nearest Available Ambulance...'}
+                    {isAssigned && 'Ambulance Assigned & Dispatching'}
+                    {isEnRoute && 'Ambulance En Route to Patient'}
+                    {isArrived && 'Ambulance Arrived at Pickup Location'}
+                    {isTransporting && 'Patient Transport to Hospital Active'}
+                    {isCompleted && 'Mission Successfully Completed'}
+                    {isCancelled && 'Emergency Request Cancelled'}
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {isSearchingAmbulance && 'C++ Dijkstra graph solver evaluating shortest response nodes across Pune.'}
+                    {isAssigned && 'Unit dispatched by command center. Driver preparing immediate departure.'}
+                    {isEnRoute && 'Vehicle navigating Pune road network toward your registered coordinates.'}
+                    {isArrived && 'The medical team is on site at your confirmed pickup point.'}
+                    {isTransporting && 'Patient in transit toward assigned emergency room.'}
+                    {isCompleted && 'Patient safely admitted. Trip logged into EMS database.'}
+                    {isCancelled && 'This emergency booking was cancelled.'}
+                  </p>
+                </div>
               </div>
-              <div>
-                <span className="text-[10px] font-bold text-rose-400 tracking-wider uppercase block">
-                  BOOKING CONFIRMED &bull; C++ EMS DISPATCH ACTIVE
+
+              {/* Status Pill Badge */}
+              <div className="flex flex-col items-end gap-1">
+                <span
+                  className={`px-4 py-1.5 rounded-full text-xs font-black uppercase tracking-wider border shadow-lg ${
+                    isCompleted
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : isCancelled
+                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                      : isSearchingAmbulance
+                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse'
+                      : 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
+                  }`}
+                >
+                  Status: {currentStatus}
                 </span>
-                <h2 className="text-2xl font-black text-white tracking-tight">{activeEmergencyId}</h2>
+                {lastUpdated && (
+                  <span className="text-[10px] text-slate-400 font-mono">
+                    Telemetry synced: {lastUpdated}
+                  </span>
+                )}
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <span className="px-4 py-1.5 rounded-full text-xs font-black uppercase tracking-wider bg-rose-500/20 text-rose-300 border border-rose-500/30 animate-pulse">
-                Status: {trackingData?.status || 'PENDING DISPATCH'}
+            {/* Stage Progress Stepper Bar */}
+            <div className="space-y-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
+                Emergency Dispatch Lifecycle
               </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-            <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-              <span className="text-slate-400 font-medium block">ASSIGNED AMBULANCE</span>
-              <strong className="text-base text-white block">
-                {trackingData?.ambulance_code
-                  ? `${trackingData.ambulance_code} (${trackingData.ambulance_type || 'ALS'})`
-                  : 'Evaluating Nearest Unit...'}
-              </strong>
-              <span className="text-slate-400 text-[11px]">
-                {trackingData?.ambulance_code ? 'Driver on duty' : 'Evaluating Pune graph nodes'}
-              </span>
-            </div>
-
-            <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-              <span className="text-slate-400 font-medium block">TRIAGE SEVERITY & TYPE</span>
-              <strong className="text-base text-rose-400 block">
-                {trackingData?.severity || severity} &bull; {trackingData?.emergency_type || emergencyType}
-              </strong>
-              <span className="text-slate-400 text-[11px]">Priority Queue weight assigned in C++</span>
-            </div>
-
-            <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-              <span className="text-slate-400 font-medium block">CONFIRMED PICKUP ADDRESS</span>
-              <strong className="text-base text-white block truncate">
-                {trackingData?.address || address}
-              </strong>
-              <span className="text-slate-400 text-[11px]">
-                Coordinates: {location[0].toFixed(4)}, {location[1].toFixed(4)}
-              </span>
-            </div>
-          </div>
-
-          {/* Lifecycle Progress Timeline */}
-          <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-3">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Trip Lifecycle & Real-Time Status
-            </span>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-              {[
-                { key: 'PENDING', label: '1. Incident Received' },
-                { key: 'ASSIGNED', label: '2. Unit Assigned' },
-                { key: 'EN_ROUTE', label: '3. En Route to Patient' },
-                { key: 'COMPLETED', label: '4. Hospital Reached' },
-              ].map((step, idx) => {
-                const isCurrent = (trackingData?.status || 'PENDING') === step.key;
-                const isPast =
-                  ['COMPLETED'].includes(trackingData?.status || '') ||
-                  (['HOSPITAL_REACHED'].includes(trackingData?.status || '') && idx < 3) ||
-                  (['PATIENT_PICKED_UP', 'EN_ROUTE'].includes(trackingData?.status || '') && idx < 2);
-                return (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
+                {[
+                  { key: 'REQUESTED', label: '1. Request Received', active: true, done: !isSearchingAmbulance },
+                  { key: 'ASSIGNED', label: '2. Unit Assigned', active: !isSearchingAmbulance, done: isEnRoute || isArrived || isTransporting || isCompleted },
+                  { key: 'EN_ROUTE', label: '3. En Route to Patient', active: isEnRoute || isArrived || isTransporting || isCompleted, done: isArrived || isTransporting || isCompleted },
+                  { key: 'COMPLETED', label: '4. Hospital Reached', active: isCompleted, done: isCompleted },
+                ].map((step) => (
                   <div
                     key={step.key}
-                    className={`p-2.5 rounded-xl border text-center transition ${
-                      isCurrent
-                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 ring-1 ring-rose-500 font-bold'
-                        : isPast
-                        ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 font-semibold'
-                        : 'glass-panel text-slate-500 border-white/5'
+                    className={`p-3 rounded-2xl border text-center transition flex items-center justify-center gap-2 ${
+                      step.done
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-bold'
+                        : step.active
+                        ? 'bg-rose-500/20 border-rose-500/50 text-rose-200 font-black ring-1 ring-rose-500/60'
+                        : 'glass-panel text-slate-500 border-white/5 font-medium'
                     }`}
                   >
-                    <div className="flex items-center justify-center gap-1">
-                      {isPast && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
-                      <span>{step.label}</span>
+                    {step.done ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                    ) : step.active ? (
+                      <Loader2 className="w-4 h-4 text-rose-400 animate-spin flex-shrink-0" />
+                    ) : (
+                      <div className="w-3.5 h-3.5 rounded-full border border-slate-600 flex-shrink-0" />
+                    )}
+                    <span className="text-[11px] truncate">{step.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Radar Scanning Box during Pending Search */}
+            {isSearchingAmbulance && (
+              <div className="glass-card p-6 rounded-2xl border border-amber-500/30 bg-amber-500/5 flex flex-col md:flex-row items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  <div className="relative w-12 h-12 flex items-center justify-center">
+                    <div className="absolute inset-0 rounded-full border border-amber-400/40 wave-ring" />
+                    <div className="w-8 h-8 rounded-full bg-amber-500/30 flex items-center justify-center text-amber-300">
+                      <Radio className="w-4 h-4 animate-ping" />
                     </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                  <div>
+                    <h4 className="font-black text-white text-sm">Searching Available Fleet Units</h4>
+                    <p className="text-xs text-slate-400">
+                      Evaluating vehicle road distances and life-support specifications. A dispatcher will confirm unit assignment immediately.
+                    </p>
+                  </div>
+                </div>
 
-          {/* Interactive Map of Patient and Assigned Ambulance */}
-          <div className="space-y-2">
-            <div className="flex justify-between items-center text-xs px-1">
-              <span className="text-slate-300 font-bold flex items-center gap-1.5">
-                <MapPin className="w-4 h-4 text-rose-500" /> Confirmed Pickup Location & Dispatched Unit
-              </span>
-              <span className="text-slate-400 text-[11px]">
-                {location[0].toFixed(4)}, {location[1].toFixed(4)}
-              </span>
+                <div className="text-xs font-mono bg-slate-900 px-3 py-2 rounded-xl border border-white/10 text-amber-300 flex items-center gap-2">
+                  <Clock className="w-4 h-4 animate-spin text-amber-400" />
+                  <span>Scanning Pune Nodes...</span>
+                </div>
+              </div>
+            )}
+
+            {/* Assigned Unit & Telemetry Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
+                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
+                  <Ambulance className="w-4 h-4 text-blue-400" /> ASSIGNED VEHICLE
+                </span>
+                <strong className="text-base text-white block">
+                  {trackingData?.ambulance_code
+                    ? `${trackingData.ambulance_code} (${trackingData.ambulance_type || 'ALS'})`
+                    : 'Awaiting Unit Allocation'}
+                </strong>
+                <span className="text-slate-400 text-[11px]">
+                  {trackingData?.ambulance_code ? 'Driver on active mission' : 'Evaluating Pune graph nodes'}
+                </span>
+              </div>
+
+              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
+                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
+                  <HeartPulse className="w-4 h-4 text-rose-400" /> TRIAGE SEVERITY & TYPE
+                </span>
+                <strong className="text-base text-rose-400 block">
+                  {trackingData?.severity || severity} &bull; {trackingData?.emergency_type || emergencyType}
+                </strong>
+                <span className="text-slate-400 text-[11px]">Priority Queue weight assigned in C++</span>
+              </div>
+
+              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
+                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
+                  <Building2 className="w-4 h-4 text-emerald-400" /> RECEIVING HOSPITAL
+                </span>
+                <strong className="text-base text-white block truncate">
+                  {trackingData?.hospital_name || 'KEM Hospital (Primary Regional Hub)'}
+                </strong>
+                <span className="text-slate-400 text-[11px]">
+                  {trackingData?.hospital_phone || 'Helpline: 020-26128000'}
+                </span>
+              </div>
             </div>
 
-            <div className="h-72 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
-              <PuneMap
-                center={location}
-                selectedLocation={location}
-                ambulances={
-                  trackingData?.amb_lat && trackingData?.amb_lng
-                    ? [
-                        {
-                          ambulance_id: trackingData.ambulance_code || 'AMB',
-                          type: trackingData.ambulance_type || 'ALS',
-                          current_lat: trackingData.amb_lat,
-                          current_lng: trackingData.amb_lng,
-                          status: trackingData.status || 'ASSIGNED',
-                        },
-                      ]
-                    : []
-                }
-                height="100%"
-                zoom={13}
-                isDraggableMarker={false}
-              />
-            </div>
-          </div>
+            {/* Confirmed Pickup Address Panel */}
+            <div className="glass-card p-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <span className="text-[10px] font-black uppercase text-emerald-400 tracking-wider block">
+                  CONFIRMED PICKUP LOCATION
+                </span>
+                <div className="font-bold text-white text-sm">{trackingData?.address || address}</div>
+                <div className="font-mono text-slate-400 text-[11px]">
+                  GPS Coordinates: {location[0].toFixed(5)}, {location[1].toFixed(5)}
+                </div>
+              </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            <button
-              onClick={() => fetchTracking(activeEmergencyId)}
-              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition shadow-lg shadow-rose-600/30 flex items-center gap-2 cursor-pointer"
-            >
-              <Clock className="w-4 h-4" /> Refresh Status from C++ Backend
-            </button>
-            <button
-              onClick={() => {
-                setActiveEmergencyId(null);
-              }}
-              className="text-slate-400 hover:text-white text-xs font-medium px-3 py-2 transition cursor-pointer"
-            >
-              Submit Another Emergency Request
-            </button>
+              <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-slate-300 font-bold text-[11px] flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-rose-500" /> Verified in Pune Polygon
+              </div>
+            </div>
+
+            {/* Live Interactive Map Centerpiece */}
+            <div className="space-y-2">
+              <div className="flex justify-between items-center text-xs px-1">
+                <span className="text-slate-200 font-bold flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-rose-500" /> Live Visual Map (Pickup Pin & Assigned Unit)
+                </span>
+                <span className="text-slate-400 text-[11px]">
+                  Real-time visual map centered on Pune
+                </span>
+              </div>
+
+              <div className="h-80 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
+                <PuneMap
+                  center={location}
+                  selectedLocation={location}
+                  ambulances={
+                    trackingData?.amb_lat && trackingData?.amb_lng
+                      ? [
+                          {
+                            ambulance_id: trackingData.ambulance_code || 'AMB',
+                            type: trackingData.ambulance_type || 'ALS',
+                            current_lat: trackingData.amb_lat,
+                            current_lng: trackingData.amb_lng,
+                            status: trackingData.status || 'ASSIGNED',
+                          },
+                        ]
+                      : []
+                  }
+                  height="100%"
+                  zoom={13}
+                  isDraggableMarker={false}
+                  showServiceBoundary={true}
+                />
+              </div>
+            </div>
+
+            {/* Action Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
+              <button
+                onClick={() => {
+                  fetchTracking(activeEmergencyId);
+                  toast({ type: 'info', title: 'Data Refreshed', message: 'Checked latest telemetry from C++ backend.' });
+                }}
+                className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2 cursor-pointer border border-white/10"
+              >
+                <Clock className="w-4 h-4 text-rose-400" /> Refresh Telemetry Now
+              </button>
+
+              <button
+                onClick={() => {
+                  setActiveEmergencyId(null);
+                  setTrackingData(null);
+                }}
+                className="text-slate-400 hover:text-white text-xs font-semibold px-4 py-2 rounded-xl glass-card transition cursor-pointer flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Submit Another Request
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Main Request Form & Map Booking Flow */}
+      {/* ========================================================================= */}
+      {/* MAIN REQUEST & LOCATION BOOKING FLOW */}
+      {/* ========================================================================= */}
       {!activeEmergencyId && (
-        <div className="space-y-6">
+        <div className="space-y-6 animate-in fade-in duration-200">
           {/* Top Quick Search & Location Bar */}
           <div className="glass-panel p-5 rounded-3xl border border-white/10 shadow-2xl space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -445,7 +593,7 @@ export const PatientPortal: React.FC = () => {
                   Instant Pune Emergency Booking
                 </h1>
                 <p className="text-xs text-slate-400">
-                  Search landmark, detect GPS, or drag the map pin. No login required.
+                  Search landmark, detect GPS, or drag the map pin. No account required.
                 </p>
               </div>
 
@@ -471,7 +619,7 @@ export const PatientPortal: React.FC = () => {
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search Pune address, hospital, landmark, society, or IT park (e.g. KEM Hospital, Deccan, Wakad)..."
+                  placeholder="Search Pune address, hospital, landmark, society, or IT park (e.g. KEM Hospital, Deccan, Wakad, Hinjewadi)..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onFocus={() => {
@@ -691,7 +839,7 @@ export const PatientPortal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Patient Information Fields (Minimal for Emergency) */}
+                {/* Patient Information Fields */}
                 <div className="space-y-3 pt-1">
                   <div>
                     <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">
