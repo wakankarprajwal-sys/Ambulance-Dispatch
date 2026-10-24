@@ -8,30 +8,41 @@
  * 3. Fallback to http://localhost:8080/api for local desktop dev.
  */
 
+// Default production Render backend fallback if no environment variable is provided at build time
+const DEFAULT_PROD_API_BASE = 'https://ambulance-dispatch-3.onrender.com/api';
+
 export const getApiBaseUrl = (): string => {
   const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (envUrl) {
+  if (envUrl && envUrl.trim() !== '') {
     return envUrl.replace(/\/+$/, '');
   }
 
   if (typeof window !== 'undefined' && window.location) {
     const hostname = window.location.hostname;
-    const protocol = window.location.protocol;
-    // If accessing via HTTPS in production, can target same origin or custom port
-    if (protocol === 'https:') {
-      return `${protocol}//${hostname}/api`;
+
+    // Local development on loopback
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return 'http://localhost:8080/api';
     }
-    // Mobile device accessing laptop on LAN or local desktop
-    return `http://${hostname || 'localhost'}:8080/api`;
+
+    // Local mobile dev targeting host PC's Wi-Fi / LAN IP (e.g. 192.168.x.x:5173 or 10.x.x.x:5173)
+    if (/^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname)) {
+      return `http://${hostname}:8080/api`;
+    }
+
+    // If deployed on Vercel or any other remote HTTPS domain without env var
+    return DEFAULT_PROD_API_BASE;
   }
 
-  return 'http://localhost:8080/api';
+  return DEFAULT_PROD_API_BASE;
 };
 
+export const getApiBase = (): string => getApiBaseUrl();
 export const API_BASE = getApiBaseUrl();
 
 // Safe fetch wrapper with timeout and connection error normalization
-async function safeFetch(url: string, options: RequestInit = {}, timeoutMs = 8000): Promise<any> {
+async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs = 8000): Promise<any> {
+  const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${getApiBaseUrl()}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -63,7 +74,8 @@ async function safeFetch(url: string, options: RequestInit = {}, timeoutMs = 800
       throw new Error(`Connection timed out after ${Math.round(timeoutMs / 1000)}s. Please check backend server.`);
     }
     if (err.message && err.message.includes('Failed to fetch')) {
-      throw new Error(`Unable to reach C++ server at ${API_BASE}. Ensure device is on the same network.`);
+      const currentBase = getApiBaseUrl();
+      throw new Error(`Unable to reach C++ server at ${currentBase}. Ensure backend is active and reachable.`);
     }
     throw err;
   }

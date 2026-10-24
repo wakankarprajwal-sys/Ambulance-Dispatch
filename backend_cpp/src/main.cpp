@@ -194,7 +194,11 @@ static void createEmergencyRequest(const json& body, const std::string& source,
     std::string addInfo  = body.value("additionalInfo", "");
     bool gps             = body.value("locationFromGPS", false);
 
+    std::cout << "[REST API] Received " << source << " emergency request: "
+              << "lat=" << lat << " lng=" << lng << " type=" << eType << " sev=" << severity << "\n";
+
     if (!isInsidePuneServiceArea(lat, lng)) {
+        std::cout << "[REST API] Request outside Pune bounds rejected (" << lat << ", " << lng << ")\n";
         badRequest(res, "Sorry, ambulance booking is currently available only within our Pune service area.");
         return;
     }
@@ -204,7 +208,13 @@ static void createEmergencyRequest(const json& body, const std::string& source,
 
     int dbId = db.createEmergencyRequest(eid, name, contact, lat, lng,
         address, gps, nodeId, eType, severity, addInfo, source);
-    if (dbId < 0) { serverError(res, "Failed to save emergency request"); return; }
+    if (dbId < 0) {
+        std::cerr << "[REST API ERROR] Failed to save emergency request " << eid << " in SQLite database!\n";
+        serverError(res, "Failed to save emergency request");
+        return;
+    }
+
+    std::cout << "[REST API SUCCESS] Stored emergency " << eid << " (DB ID: " << dbId << ", Node: " << nodeId << ")\n";
 
     Patient patient(dbId, name, lat, lng,
         stringToEmergencyType(eType), stringToSeverity(severity),

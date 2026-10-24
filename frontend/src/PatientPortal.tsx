@@ -278,8 +278,10 @@ export const PatientPortal: React.FC = () => {
         setSubmissionError(res.error);
         toast({ type: 'error', title: 'Dispatch Failure', message: res.error });
       }
-    } catch {
-      setSubmissionError('Could not reach the emergency dispatch server. Please call 108 or 112 directly right now.');
+    } catch (err: any) {
+      console.error('[PatientPortal SOS error]', err);
+      const detailMsg = err?.message || 'Could not reach the emergency dispatch server.';
+      setSubmissionError(`${detailMsg} If this is an immediate life-threatening emergency, please call 108 or 112 directly.`);
     } finally {
       setSubmitting(false);
     }
