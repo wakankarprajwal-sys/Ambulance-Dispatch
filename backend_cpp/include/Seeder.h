@@ -16,6 +16,9 @@ public:
     // Returns true if seeding was performed, false if data already exists
     static bool seedIfEmpty(Database& db, AuthService& auth);
 
+    // Idempotently expands fleet to 70 ambulances — safe to call even if already seeded
+    static void seedFleetExpansion(Database& db, AuthService& auth);
+
 private:
     static void seedStaffUsers(Database& db, AuthService& auth);
     static void seedDrivers(Database& db, AuthService& auth);

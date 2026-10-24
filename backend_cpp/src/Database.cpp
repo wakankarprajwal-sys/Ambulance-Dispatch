@@ -1,4 +1,4 @@
-#include "../include/Database.h"
+﻿#include "../include/Database.h"
 #include <sstream>
 #include <cstring>
 
@@ -254,6 +254,21 @@ void Database::createTables() {
             timestamp         TEXT DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_audit_eid ON emergency_audit_logs(emergency_id);
+    )");
+
+    exec(R"(
+        CREATE TABLE IF NOT EXISTS notification_logs (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            emergency_id   TEXT,
+            masked_phone   TEXT,
+            event_type     TEXT NOT NULL,
+            provider       TEXT,
+            status         TEXT,
+            message_id     TEXT,
+            error_message  TEXT,
+            created_at     TEXT DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_nl_eid ON notification_logs(emergency_id);
     )");
 
     std::cout << "[DB] All tables created/verified.\n";
@@ -566,6 +581,28 @@ bool Database::cancelEmergency(const std::string& emergencyId, const std::string
     sqlite3_bind_text(stmt.get(),2,emergencyId.c_str(),-1,SQLITE_TRANSIENT);
     sqlite3_step(stmt.get());
     return sqlite3_changes(db) > 0;
+}
+
+bool Database::deleteEmergency(const std::string& emergencyId) {
+    auto rows = query("SELECT id FROM emergency_requests WHERE emergency_id=?;", {emergencyId});
+    if (rows.empty()) return false;
+    int reqDbId = rows[0]["id"].get<int>();
+
+    beginTransaction();
+    try {
+        // Delete all child/foreign-key rows referencing this request
+        exec("DELETE FROM assignments WHERE request_id=" + std::to_string(reqDbId) + ";");
+        exec("DELETE FROM trip_status_history WHERE request_id=" + std::to_string(reqDbId) +
+             " OR emergency_id='" + emergencyId + "';");
+        exec("DELETE FROM emergency_audit_logs WHERE emergency_id='" + emergencyId + "';");
+        exec("DELETE FROM emergency_requests WHERE id=" + std::to_string(reqDbId) + ";");
+        commitTransaction();
+        return true;
+    } catch (const std::exception& e) {
+        rollbackTransaction();
+        std::cerr << "[DB] deleteEmergency failed for " << emergencyId << ": " << e.what() << "\n";
+        throw;
+    }
 }
 
 bool Database::setEmergencyAssignment(const std::string& emergencyId,

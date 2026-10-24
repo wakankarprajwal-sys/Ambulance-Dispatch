@@ -1,456 +1,855 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { MapContainer, TileLayer, Marker, Popup, Polyline, Polygon, useMap } from 'react-leaflet';
-import L from 'leaflet';
-import { PUNE_SERVICE_AREA_POLYGON, isPointInPuneServiceArea } from './serviceArea';
+/**
+ * PuneMap.tsx — Google Maps Component for ResQGrid Emergency Dispatch System
+ *
+ * Renderer: Google Maps JavaScript API (AdvancedMarkerElement)
+ * Requires: VITE_GOOGLE_MAPS_API_KEY and VITE_GOOGLE_MAPS_MAP_ID in .env
+ *
+ * Architecture notes:
+ *  - Map instance created ONCE — never re-initialised on prop changes.
+ *  - All markers stored in refs (Map<id, AdvancedMarkerElement>) and mutated in-place.
+ *    Position updates call marker.position = pos — no DOM recreation, no zoom reset.
+ *  - Route polylines stored as refs, mutated via setPath() / setOptions().
+ *  - fitBounds called ONLY when autoFitRouteTrigger changes (new patient/route selection).
+ *  - Cleanup runs on unmount: all markers removed, listeners cleared.
+ */
+
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
+import { isPointInPuneServiceArea } from './serviceArea';
 import { reverseGeocodePune } from './placesService';
-import { ShieldCheck } from 'lucide-react';
+import { Maximize2, Layers, AlertTriangle } from 'lucide-react';
+import { getHospitalBedSummary } from './hospitalData';
+import type { TrafficSegment } from './trafficRoutingService';
+import { useTheme } from './ThemeContext';
 
-// Fix Leaflet marker icons
-delete (L.Icon.Default.prototype as any)._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
-});
+// ---------------------------------------------------------------------------
+// Environment
+// ---------------------------------------------------------------------------
+const GM_API_KEY = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+const GM_MAP_ID  = (import.meta as any).env?.VITE_GOOGLE_MAPS_MAP_ID  as string | undefined;
 
-// Custom interactive DivIcons
-const createIcon = (color: string, label: string, isPatient = false) =>
-  new L.DivIcon({
-    className: 'custom-map-icon',
-    html: `
-      <div style="display:flex; flex-direction:column; align-items:center; transform: translate(-50%, -100%);">
-        <div style="background-color: ${color}; width: ${isPatient ? '22px' : '16px'}; height: ${isPatient ? '22px' : '16px'}; border-radius: 50%; border: 3px solid white; box-shadow: 0 3px 8px rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center;">
-          ${isPatient ? '<div style="width: 6px; height: 6px; background: white; border-radius: 50%;"></div>' : ''}
-        </div>
-        <div style="width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid ${color}; margin-top: -1px;"></div>
-        <span style="font-size: 10px; font-weight: 800; background: rgba(15,23,42,0.9); color: white; padding: 2px 6px; border-radius: 6px; margin-top: 2px; white-space: nowrap; border: 1px solid rgba(255,255,255,0.2);">
-          ${label}
-        </span>
-      </div>
-    `,
-    iconSize: [30, 42],
-    iconAnchor: [0, 0],
-  });
+// If user provided a real Map ID, use it (styles are set in Cloud Console).
+// Otherwise fall back to inline styles — mutually exclusive with mapId.
+const hasMapId = !!(GM_MAP_ID && GM_MAP_ID.trim() !== '' && GM_MAP_ID !== 'DEMO');
 
-interface MapViewProps {
+const hasValidKey = !!(GM_API_KEY && GM_API_KEY.trim() !== '' && GM_API_KEY !== 'YOUR_GOOGLE_MAPS_API_KEY');
+
+// Singleton loader — uses new functional API (importLibrary / setOptions)
+let mapsInitialised = false;
+let mapsReadyPromise: Promise<void> | null = null;
+
+function loadMapsAPI(): Promise<void> {
+  if (mapsReadyPromise) return mapsReadyPromise;
+  mapsReadyPromise = (async () => {
+    if (!mapsInitialised) {
+      setOptions({ key: GM_API_KEY!, v: 'weekly', libraries: ['places', 'marker'] });
+      mapsInitialised = true;
+    }
+    await importLibrary('maps');
+    await importLibrary('marker');
+    await importLibrary('places');
+  })();
+  return mapsReadyPromise;
+}
+
+// ---------------------------------------------------------------------------
+// Prop types
+// ---------------------------------------------------------------------------
+export interface MapViewProps {
   center?: [number, number];
   zoom?: number;
   ambulances?: any[];
   hospitals?: any[];
   emergencies?: any[];
   routePath?: Array<{ id: string; name: string; lat: number; lng: number }>;
+  roadGeometry?: [number, number][]; // [lat, lng] pairs — route geometry
+  trafficSegments?: TrafficSegment[]; // Colored traffic overlays
+  activeTransportRoutes?: Array<{
+    id: string;
+    coordinates: [number, number][];
+    color: string;
+    label: string;
+  }>;
   selectedLocation?: [number, number] | null;
+  selectedAmbulanceId?: string | null;
   onLocationSelect?: (lat: number, lng: number, resolvedAddress?: string) => void;
+  onHospitalSelect?: (hospital: any) => void;
+  onAmbulanceSelect?: (ambulance: any) => void;
   height?: string;
   isDraggableMarker?: boolean;
   showServiceBoundary?: boolean;
+  autoFitRouteTrigger?: any;
 }
 
-// Controller to smoothly pan & zoom
-function ChangeView({ center, zoom }: { center: [number, number]; zoom: number }) {
-  const map = useMap();
-  useEffect(() => {
-    map.setView(center, zoom, { animate: true });
-  }, [center, zoom, map]);
-  return null;
+// ---------------------------------------------------------------------------
+// Color helpers
+// ---------------------------------------------------------------------------
+function ambulanceColor(amb: any, isSelected: boolean): string {
+  if (isSelected) return '#06b6d4';
+  if (amb.status === 'TRANSPORTING') return '#ec4899';
+  if (amb.status === 'EN_ROUTE')     return '#f59e0b';
+  if (amb.status === 'AT_SCENE')     return '#8b5cf6';
+  if (amb.status === 'MAINTENANCE')  return '#64748b';
+  return '#10b981';
 }
 
-// Click to pick location
-function LocationPicker({
-  onSelect,
-}: {
-  onSelect?: (lat: number, lng: number, resolvedAddress?: string) => void;
-}) {
-  const map = useMap();
-  useEffect(() => {
-    if (!onSelect) return;
-    const handleClick = async (e: L.LeafletMouseEvent) => {
-      const lat = e.latlng.lat;
-      const lng = e.latlng.lng;
-      onSelect(lat, lng);
-      // Asynchronously resolve address and call back
-      const geo = await reverseGeocodePune(lat, lng);
-      onSelect(lat, lng, geo.address);
-    };
-    map.on('click', handleClick);
-    return () => {
-      map.off('click', handleClick);
-    };
-  }, [map, onSelect]);
-  return null;
+function ambulanceSize(amb: any, isSelected: boolean): number {
+  if (isSelected) return 10;
+  if (amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE') return 8;
+  return 7;
 }
 
+// ---------------------------------------------------------------------------
+// SVG helpers for marker content
+// ---------------------------------------------------------------------------
+function makeCircleSvg(color: string, size: number, pulse: boolean): string {
+  const outerR = size;
+  const dim = outerR * 2 + 6;
+  const cx = dim / 2;
+  const pulseEl = pulse
+    ? `<circle cx="${cx}" cy="${cx}" r="${outerR + 1}" fill="${color}" opacity="0.35">
+        <animate attributeName="r" from="${outerR}" to="${outerR + 6}" dur="1.8s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" from="0.45" to="0" dur="1.8s" repeatCount="indefinite"/>
+       </circle>`
+    : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${dim}" height="${dim}">
+    ${pulseEl}
+    <circle cx="${cx}" cy="${cx}" r="${outerR}" fill="${color}" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="${cx}" cy="${cx}" r="${outerR * 0.38}" fill="rgba(255,255,255,0.55)"/>
+  </svg>`;
+}
+
+function makeHospitalSvg(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22">
+    <rect x="1" y="1" width="20" height="20" rx="5" fill="#059669" stroke="#ffffff" stroke-width="2"/>
+    <text x="11" y="16" font-family="sans-serif" font-size="14" font-weight="900" fill="#ffffff" text-anchor="middle">+</text>
+  </svg>`;
+}
+
+function makeEmergencySvg(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
+    <circle cx="12" cy="12" r="9" fill="#ef4444" opacity="0.35">
+      <animate attributeName="r" from="8" to="14" dur="1.8s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" from="0.5" to="0" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="12" cy="12" r="7" fill="#ef4444" stroke="#ffffff" stroke-width="2"/>
+    <text x="12" y="17" font-family="sans-serif" font-size="12" font-weight="900" fill="#ffffff" text-anchor="middle">!</text>
+  </svg>`;
+}
+
+function makeSelectedLocationSvg(): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26">
+    <circle cx="13" cy="13" r="10" fill="#ef4444" opacity="0.35">
+      <animate attributeName="r" from="8" to="15" dur="1.8s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" from="0.5" to="0" dur="1.8s" repeatCount="indefinite"/>
+    </circle>
+    <circle cx="13" cy="13" r="8" fill="#ef4444" stroke="#ffffff" stroke-width="2.5"/>
+    <circle cx="13" cy="13" r="3" fill="#ffffff"/>
+  </svg>`;
+}
+
+/** Creates a div element with inline SVG for AdvancedMarkerElement content */
+function svgDiv(svgString: string): HTMLDivElement {
+  const div = document.createElement('div');
+  div.innerHTML = svgString;
+  div.style.cursor = 'pointer';
+  return div;
+}
+
+// ---------------------------------------------------------------------------
+// InfoWindow HTML builders
+// ---------------------------------------------------------------------------
+function buildAmbulanceInfoHtml(amb: any, isSelected: boolean, isDark = false): string {
+  const statusStyle = amb.status === 'AVAILABLE' ? 'color:#10b981' :
+    amb.status === 'TRANSPORTING' ? 'color:#f43f5e' :
+    amb.status === 'EN_ROUTE' ? 'color:#f59e0b' : (isDark ? 'color:#94a3b8' : 'color:#475569');
+
+  const extraBg = isDark ? '#2a121d' : '#fdf2f8';
+  const extraBorder = isDark ? '#4c1d32' : '#fbcfe8';
+  const extraTitle = isDark ? '#f472b6' : '#831843';
+
+  const extra = amb.status === 'TRANSPORTING'
+    ? `<div style="background:${extraBg};border:1px solid ${extraBorder};border-radius:6px;padding:6px;font-size:10px;margin-top:4px">
+        <div style="font-weight:700;color:${extraTitle}">Patient Transport Mission</div>
+        <div>From: <strong>${amb.origin_name || 'Hospital Bay'}</strong></div>
+        <div>To: <strong>${amb.destination_name || 'Receiving Hospital'}</strong></div>
+        <div style="font-family:monospace;font-size:10px;color:${isDark ? '#fb7185' : '#9d174d'};margin-top:4px">
+          Speed: ${amb.current_speed_kmh || 30} km/h &nbsp;|&nbsp; ETA: ~${amb.eta_minutes || 5}m
+        </div>
+      </div>`
+    : `<div style="font-size:11px;color:${isDark ? '#94a3b8' : '#475569'}">Standby: <strong>${amb.station_name || 'Hospital Standby'}</strong></div>`;
+
+  const textColor = isDark ? '#f1f5f9' : '#0f172a';
+  const subtextColor = isDark ? '#cbd5e1' : '#374151';
+  const borderCol = isDark ? '#334155' : '#e2e8f0';
+  const badgeBg = isDark ? '#1e293b' : '#f1f5f9';
+
+  return `<div style="font-family:sans-serif;min-width:200px;font-size:12px;color:${textColor}">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${borderCol};padding-bottom:4px;margin-bottom:4px">
+      <strong style="${isSelected ? 'color:#38bdf8' : `color:${textColor}`};font-size:13px">${amb.ambulance_id}</strong>
+      <span style="font-family:monospace;font-size:10px;background:${badgeBg};color:${textColor};padding:2px 6px;border-radius:4px">${amb.vehicle_number || 'MH-12'}</span>
+    </div>
+    ${isSelected ? `<div style="background:${isDark ? '#0c4a6e' : '#cffafe'};color:${isDark ? '#7dd3fc' : '#164e63'};font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;text-align:center;margin-bottom:4px">Active Dispatch Selection</div>` : ''}
+    <div style="display:flex;justify-content:space-between;margin-bottom:4px">
+      <span style="color:${isDark ? '#94a3b8' : '#475569'}">Type: <strong>${amb.type}</strong></span>
+      <span style="${statusStyle};font-size:10px;font-weight:700;text-transform:uppercase">${amb.status === 'TRANSPORTING' ? 'Transporting Patient' : amb.status}</span>
+    </div>
+    <div style="font-size:11px;color:${subtextColor}">Driver: <strong>${amb.driver_name || 'Assigned Crew'}</strong></div>
+    ${extra}
+  </div>`;
+}
+
+function buildHospitalInfoHtml(hosp: any, bedSummary: any, isDark = false): string {
+  const textColor = isDark ? '#f1f5f9' : '#0f172a';
+  const hospNameColor = isDark ? '#34d399' : '#065f46';
+  const subtextColor = isDark ? '#94a3b8' : '#6b7280';
+  const cardBg = isDark ? '#064e3b33' : '#ecfdf5';
+  const cardBorder = isDark ? '#065f46' : '#a7f3d0';
+  const cardInnerBg = isDark ? '#1e293b' : '#ffffff';
+  const cardInnerBorder = isDark ? '#334155' : '#d1fae5';
+
+  return `<div style="font-family:sans-serif;min-width:200px;font-size:12px;color:${textColor}">
+    <div style="border-bottom:1px solid ${isDark ? '#334155' : '#d1fae5'};padding-bottom:6px;margin-bottom:6px">
+      <strong style="color:${hospNameColor};font-size:13px;display:block">${hosp.name}</strong>
+      <span style="font-size:10px;color:${subtextColor}">${hosp.locality || hosp.address}</span>
+    </div>
+    <div style="background:${cardBg};border:1px solid ${cardBorder};border-radius:6px;padding:6px;margin-bottom:6px">
+      <div style="font-weight:700;color:${isDark ? '#6ee7b7' : '#064e3b'};font-size:11px;margin-bottom:4px">Emergency Bed Status</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:4px;text-align:center;font-family:monospace;font-size:11px">
+        <div style="background:${cardInnerBg};border:1px solid ${cardInnerBorder};border-radius:4px;padding:4px">
+          <div style="color:${subtextColor};font-size:9px">Total</div><strong style="color:${textColor}">${bedSummary.totalBeds}</strong>
+        </div>
+        <div style="background:${cardInnerBg};border:1px solid ${cardInnerBorder};border-radius:4px;padding:4px">
+          <div style="color:${subtextColor};font-size:9px">Occupied</div><strong style="color:#f59e0b">${bedSummary.occupiedBeds}</strong>
+        </div>
+        <div style="background:${isDark ? '#064e3b' : '#d1fae5'};border:1px solid ${isDark ? '#059669' : '#6ee7b7'};border-radius:4px;padding:4px">
+          <div style="color:${isDark ? '#a7f3d0' : '#065f46'};font-size:9px;font-weight:700">Available</div><strong style="color:${isDark ? '#a7f3d0' : '#065f46'}">${bedSummary.availableBeds}</strong>
+        </div>
+      </div>
+      <div style="margin-top:6px;font-size:10px;color:${textColor}">ICU Available: <strong style="color:#38bdf8;font-family:monospace">${bedSummary.icuAvailable} / ${bedSummary.icuTotal}</strong></div>
+    </div>
+    <div style="font-size:11px;color:${textColor}">Helpline: <strong style="font-family:monospace">${hosp.phone}</strong></div>
+    <div style="font-size:9px;color:${subtextColor};margin-top:4px;font-style:italic">* Demo data — not connected to hospital live systems</div>
+  </div>`;
+}
+
+function buildEmergencyInfoHtml(emg: any, isDark = false): string {
+  const textColor = isDark ? '#f1f5f9' : '#0f172a';
+  const subtextColor = isDark ? '#94a3b8' : '#6b7280';
+  const headerBorder = isDark ? '#450a0a' : '#fee2e2';
+  const badgeBg = isDark ? '#7f1d1d' : '#fee2e2';
+  const badgeText = isDark ? '#fecaca' : '#991b1b';
+
+  return `<div style="font-family:sans-serif;min-width:185px;font-size:12px;color:${textColor}">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${headerBorder};padding-bottom:4px;margin-bottom:4px;font-weight:700;color:#ef4444">
+      <span>${emg.emergency_id}</span>
+      <span style="font-size:10px;background:${badgeBg};color:${badgeText};padding:2px 6px;border-radius:4px;text-transform:uppercase">${emg.severity || 'CRITICAL'}</span>
+    </div>
+    <div>Patient: <strong>${emg.patient_name || 'Anonymous'}</strong></div>
+    <div>Condition: ${emg.emergency_type}</div>
+    <div>Status: <strong>${emg.status}</strong></div>
+    <div style="font-size:10px;color:${subtextColor};margin-top:4px">${emg.address || ''}</div>
+  </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Dark map style
+// ---------------------------------------------------------------------------
+const DARK_MAP_STYLE: google.maps.MapTypeStyle[] = [
+  { elementType: 'geometry', stylers: [{ color: '#0a1628' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0a1628' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#8899aa' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#162035' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#0d1a2e' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#9ca3af' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#1e3a5f' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1e2d4a' }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#f3f4f6' }] },
+  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#142240' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0c1f35' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#4f88c0' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#0d1f35' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0b1e2e' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#2d6a4f' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#101c30' }] },
+  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#2d4a6e' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#d1d5db' }] },
+  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#6b7280' }] },
+];
+
+const LIGHT_MAP_STYLE: google.maps.MapTypeStyle[] = [
+  { elementType: 'geometry', stylers: [{ color: '#f8fafc' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }, { weight: 3 }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#334155' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#e2e8f0' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#64748b' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#fef3c7' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#fde68a' }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#78350f' }] },
+  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c7d2fe' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#4338ca' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#f1f5f9' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#dcfce7' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#166534' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#e2e8f0' }] },
+  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#cbd5e1' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#1e293b' }] },
+  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] },
+];
+
+// ---------------------------------------------------------------------------
+// Main PuneMap component (Google Maps only)
+// ---------------------------------------------------------------------------
 export const PuneMap: React.FC<MapViewProps> = ({
-  center = [18.5204, 73.8567], // Pune center
+  center = [18.5204, 73.8567],
   zoom = 12,
   ambulances = [],
   hospitals = [],
   emergencies = [],
   routePath = [],
+  roadGeometry = [],
+  trafficSegments = [],
+  activeTransportRoutes: _activeTransportRoutes = [],
   selectedLocation = null,
+  selectedAmbulanceId = null,
   onLocationSelect,
+  onHospitalSelect,
+  onAmbulanceSelect,
   height = '420px',
   isDraggableMarker = false,
-  showServiceBoundary = true,
+  autoFitRouteTrigger,
 }) => {
-  const markerRef = useRef<any>(null);
-  const [googleKeyConfigured, setGoogleKeyConfigured] = useState<boolean>(false);
-  const [useGoogleMap, setUseGoogleMap] = useState<boolean>(false);
-  const googleMapRef = useRef<HTMLDivElement>(null);
-  const googleMapInstance = useRef<any>(null);
-  const googleMarkerInstance = useRef<any>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { theme } = useTheme();
 
-  // Check if Google Maps API key is configured
-  useEffect(() => {
-    const key = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY;
-    if (key && key.trim() !== '' && key !== 'YOUR_GOOGLE_MAPS_API_KEY') {
-      setGoogleKeyConfigured(true);
-      // Attempt loading Google Maps script dynamically if not already present
-      if (!(window as any).google?.maps) {
-        const scriptId = 'google-maps-script';
-        if (!document.getElementById(scriptId)) {
-          const script = document.createElement('script');
-          script.id = scriptId;
-          script.src = `https://maps.googleapis.com/maps/api/js?key=${key}&libraries=places`;
-          script.async = true;
-          script.onload = () => {
-            setUseGoogleMap(true);
-          };
-          script.onerror = () => {
-            console.warn('Google Maps script failed to load. Using Leaflet engine fallback.');
-            setUseGoogleMap(false);
-          };
-          document.head.appendChild(script);
-        }
-      } else {
-        setUseGoogleMap(true);
-      }
-    } else {
-      setGoogleKeyConfigured(false);
-      setUseGoogleMap(false);
-    }
-  }, []);
+  // DOM container
+  const containerRef = useRef<HTMLDivElement>(null);
 
-  // Initialize and synchronize Google Maps when useGoogleMap is enabled
-  useEffect(() => {
-    if (!useGoogleMap || !googleMapRef.current || !(window as any).google?.maps) return;
+  // Core Google Maps objects
+  const mapRef = useRef<google.maps.Map | null>(null);
+  const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);
 
-    const google = (window as any).google;
-    const initialCenter = selectedLocation
-      ? { lat: selectedLocation[0], lng: selectedLocation[1] }
-      : { lat: center[0], lng: center[1] };
+  // AdvancedMarkerElement registries
+  const ambMarkersRef  = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
+  const hospMarkersRef = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
+  const emgMarkersRef  = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
+  const selMarkerRef   = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
 
-    if (!googleMapInstance.current) {
-      const map = new google.maps.Map(googleMapRef.current, {
-        center: initialCenter,
-        zoom,
-        mapTypeControl: false,
-        streetViewControl: false,
-        fullscreenControl: true,
-        styles: [
-          { featureType: 'poi.business', stylers: [{ visibility: 'simplified' }] },
-          { featureType: 'transit', stylers: [{ visibility: 'simplified' }] },
-        ],
-      });
+  // Polyline refs
+  const baseRouteRef    = useRef<google.maps.Polyline | null>(null);
+  const trafficLinesRef = useRef<google.maps.Polyline[]>([]);
 
-      googleMapInstance.current = map;
+  // Misc refs
+  const lastFitTriggerRef = useRef<any>(null);
 
-      // Draw Pune polygon on Google Maps
-      if (showServiceBoundary) {
-        const polyCoords = PUNE_SERVICE_AREA_POLYGON.map((p) => ({ lat: p[0], lng: p[1] }));
-        new google.maps.Polygon({
-          paths: polyCoords,
-          strokeColor: '#059669',
-          strokeOpacity: 0.8,
-          strokeWeight: 2,
-          fillColor: '#10b981',
-          fillOpacity: 0.1,
-          map,
-        });
-      }
-
-      // Click to pick on Google Maps
-      map.addListener('click', async (e: any) => {
-        if (!onLocationSelect) return;
-        const lat = e.latLng.lat();
-        const lng = e.latLng.lng();
-        onLocationSelect(lat, lng);
-        const geo = await reverseGeocodePune(lat, lng);
-        onLocationSelect(lat, lng, geo.address);
-      });
-    } else {
-      googleMapInstance.current.setCenter(initialCenter);
-      googleMapInstance.current.setZoom(zoom);
-    }
-
-    // Update marker on Google Maps
-    if (selectedLocation) {
-      const pos = { lat: selectedLocation[0], lng: selectedLocation[1] };
-      if (!googleMarkerInstance.current) {
-        const marker = new google.maps.Marker({
-          position: pos,
-          map: googleMapInstance.current,
-          draggable: isDraggableMarker,
-          title: 'Selected Pickup Location',
-          animation: google.maps.Animation.DROP,
-        });
-
-        if (isDraggableMarker && onLocationSelect) {
-          marker.addListener('dragend', async (e: any) => {
-            const lat = e.latLng.lat();
-            const lng = e.latLng.lng();
-            onLocationSelect(lat, lng);
-            const geo = await reverseGeocodePune(lat, lng);
-            onLocationSelect(lat, lng, geo.address);
-          });
-        }
-        googleMarkerInstance.current = marker;
-      } else {
-        googleMarkerInstance.current.setPosition(pos);
-      }
-    }
-  }, [useGoogleMap, selectedLocation, center, zoom, isDraggableMarker, showServiceBoundary, onLocationSelect]);
-
-  // Marker drag handler for Leaflet
-  const handleMarkerDragEnd = async () => {
-    const marker = markerRef.current;
-    if (marker != null && onLocationSelect) {
-      const latlng = marker.getLatLng();
-      onLocationSelect(latlng.lat, latlng.lng);
-      const geo = await reverseGeocodePune(latlng.lat, latlng.lng);
-      onLocationSelect(latlng.lat, latlng.lng, geo.address);
-    }
-  };
-
-  const polylineCoords: [number, number][] = routePath.map((node) => [node.lat, node.lng]);
   const isSelectedInside = selectedLocation
     ? isPointInPuneServiceArea(selectedLocation[0], selectedLocation[1])
     : true;
 
+  // ---- Step 1: Load Google Maps API -----------------------------------------
+  useEffect(() => {
+    if (!hasValidKey) {
+      setLoadError('NO_KEY');
+      return;
+    }
+    loadMapsAPI()
+      .then(() => setMapReady(true))
+      .catch((err) => {
+        console.error('[PuneMap] Google Maps load error:', err);
+        setLoadError('LOAD_FAILED');
+      });
+  }, []);
+
+  // ---- Step 2: Initialise map (once) ----------------------------------------
+  useEffect(() => {
+    if (!mapReady || !containerRef.current || mapRef.current) return;
+
+    const mapOptions: google.maps.MapOptions = {
+      center: { lat: center[0], lng: center[1] },
+      zoom,
+      mapTypeControl: false,
+      streetViewControl: false,
+      fullscreenControl: false,
+      zoomControl: true,
+      backgroundColor: '#0a1628',
+      gestureHandling: 'greedy',
+      clickableIcons: false,
+    };
+
+    // mapId and styles are mutually exclusive — only set one
+    if (hasMapId) {
+      mapOptions.mapId = GM_MAP_ID!.trim();
+    } else {
+      mapOptions.styles = theme === 'dark' ? DARK_MAP_STYLE : LIGHT_MAP_STYLE;
+    }
+
+    const map = new google.maps.Map(containerRef.current, mapOptions);
+
+    mapRef.current = map;
+    infoWindowRef.current = new google.maps.InfoWindow();
+
+    // Click on map blank area → location picker
+    map.addListener('click', async (e: google.maps.MapMouseEvent) => {
+      if (!onLocationSelect || !e.latLng) return;
+      const lat = e.latLng.lat();
+      const lng = e.latLng.lng();
+      onLocationSelect(lat, lng);
+      try {
+        const geo = await reverseGeocodePune(lat, lng);
+        onLocationSelect(lat, lng, geo.address);
+      } catch (_) {}
+    });
+  }, [mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dynamically update map style when theme changes
+  useEffect(() => {
+    if (!mapRef.current || hasMapId) return;
+    mapRef.current.setOptions({
+      styles: theme === 'dark' ? DARK_MAP_STYLE : LIGHT_MAP_STYLE,
+      backgroundColor: theme === 'dark' ? '#0a1628' : '#f8fafc',
+    });
+  }, [theme]);
+
+  // ---- Step 3: Ambulance markers --------------------------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+    const infoWindow = infoWindowRef.current!;
+    const { AdvancedMarkerElement } = google.maps.marker;
+
+    const currentIds = new Set<string>();
+
+    for (const amb of ambulances) {
+      const id: string = amb.ambulance_id || amb.id;
+      if (!id || !Number.isFinite(amb.current_lat) || !Number.isFinite(amb.current_lng)) continue;
+      currentIds.add(id);
+
+      const isSelected = id === selectedAmbulanceId;
+      const color = ambulanceColor(amb, isSelected);
+      const size  = ambulanceSize(amb, isSelected);
+      const pulse = amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE';
+      const pos   = { lat: amb.current_lat, lng: amb.current_lng };
+
+      if (ambMarkersRef.current.has(id)) {
+        // Update in-place
+        const m = ambMarkersRef.current.get(id)!;
+        m.position = pos;
+        (m.content as HTMLElement).innerHTML = makeCircleSvg(color, size, pulse);
+        m.zIndex = isSelected ? 1000 : amb.status === 'TRANSPORTING' ? 500 : 100;
+      } else {
+        // Create new marker
+        const content = svgDiv(makeCircleSvg(color, size, pulse));
+        const m = new AdvancedMarkerElement({
+          position: pos,
+          map,
+          content,
+          title: id,
+          zIndex: isSelected ? 1000 : amb.status === 'TRANSPORTING' ? 500 : 100,
+        });
+
+        m.addListener('click', () => {
+          infoWindow.setContent(buildAmbulanceInfoHtml(amb, isSelected, theme === 'dark'));
+          infoWindow.open(map, m as any);
+          if (onAmbulanceSelect) onAmbulanceSelect(amb);
+        });
+
+        ambMarkersRef.current.set(id, m);
+      }
+    }
+
+    // Remove stale markers
+    for (const [id, m] of ambMarkersRef.current) {
+      if (!currentIds.has(id)) {
+        m.map = null;
+        ambMarkersRef.current.delete(id);
+      }
+    }
+
+    // Refresh click listeners with fresh amb data
+    for (const amb of ambulances) {
+      const id: string = amb.ambulance_id || amb.id;
+      const m = ambMarkersRef.current.get(id);
+      if (!m) continue;
+      const isSelected = id === selectedAmbulanceId;
+      google.maps.event.clearListeners(m, 'click');
+      m.addListener('click', () => {
+        infoWindow.setContent(buildAmbulanceInfoHtml(amb, isSelected, theme === 'dark'));
+        infoWindow.open(map, m as any);
+        if (onAmbulanceSelect) onAmbulanceSelect(amb);
+      });
+    }
+  }, [mapReady, ambulances, selectedAmbulanceId, onAmbulanceSelect]);
+
+  // ---- Step 4: Hospital markers (static) ------------------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+    const infoWindow = infoWindowRef.current!;
+    const { AdvancedMarkerElement } = google.maps.marker;
+
+    const currentIds = new Set<string>();
+
+    for (const hosp of hospitals) {
+      const id: string = hosp.hospital_id || hosp.id;
+      currentIds.add(id);
+      if (hospMarkersRef.current.has(id)) continue;
+
+      if (!Number.isFinite(hosp.latitude) || !Number.isFinite(hosp.longitude)) continue;
+
+      const content = svgDiv(makeHospitalSvg());
+      const m = new AdvancedMarkerElement({
+        position: { lat: hosp.latitude, lng: hosp.longitude },
+        map,
+        content,
+        title: hosp.name,
+        zIndex: 200,
+      });
+
+      m.addListener('click', () => {
+        const bedSummary = getHospitalBedSummary(hosp);
+        infoWindow.setContent(buildHospitalInfoHtml(hosp, bedSummary, theme === 'dark'));
+        infoWindow.open(map, m as any);
+        if (onHospitalSelect) onHospitalSelect(hosp);
+      });
+
+      hospMarkersRef.current.set(id, m);
+    }
+
+    for (const [id, m] of hospMarkersRef.current) {
+      if (!currentIds.has(id)) {
+        m.map = null;
+        hospMarkersRef.current.delete(id);
+      }
+    }
+  }, [mapReady, hospitals, onHospitalSelect]);
+
+  // ---- Step 5: Emergency markers -------------------------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+    const infoWindow = infoWindowRef.current!;
+    const { AdvancedMarkerElement } = google.maps.marker;
+
+    const currentIds = new Set<string>();
+
+    for (const emg of emergencies) {
+      const id: string = emg.emergency_id || emg.id;
+      if (!id || !Number.isFinite(emg.latitude) || !Number.isFinite(emg.longitude)) continue;
+      currentIds.add(id);
+
+      if (emgMarkersRef.current.has(id)) {
+        emgMarkersRef.current.get(id)!.position = { lat: emg.latitude, lng: emg.longitude };
+        continue;
+      }
+
+      const content = svgDiv(makeEmergencySvg());
+      const m = new AdvancedMarkerElement({
+        position: { lat: emg.latitude, lng: emg.longitude },
+        map,
+        content,
+        title: id,
+        zIndex: 800,
+      });
+
+      m.addListener('click', () => {
+        infoWindow.setContent(buildEmergencyInfoHtml(emg, theme === 'dark'));
+        infoWindow.open(map, m as any);
+      });
+
+      emgMarkersRef.current.set(id, m);
+    }
+
+    for (const [id, m] of emgMarkersRef.current) {
+      if (!currentIds.has(id)) {
+        m.map = null;
+        emgMarkersRef.current.delete(id);
+      }
+    }
+  }, [mapReady, emergencies]);
+
+  // ---- Step 6: Selected pickup marker --------------------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+    const infoWindow = infoWindowRef.current!;
+    const { AdvancedMarkerElement } = google.maps.marker;
+
+    if (!selectedLocation) {
+      if (selMarkerRef.current) {
+        selMarkerRef.current.map = null;
+        selMarkerRef.current = null;
+      }
+      return;
+    }
+
+    const pos = { lat: selectedLocation[0], lng: selectedLocation[1] };
+
+    if (selMarkerRef.current) {
+      selMarkerRef.current.position = pos;
+    } else {
+      const content = svgDiv(makeSelectedLocationSvg());
+      const m = new AdvancedMarkerElement({
+        position: pos,
+        map,
+        content,
+        title: 'Patient Pickup',
+        zIndex: 900,
+        gmpDraggable: isDraggableMarker,
+      });
+
+      m.addListener('click', () => {
+        const isDark = theme === 'dark';
+        const html = `<div style="font-family:sans-serif;font-size:12px;color:${isDark ? '#f1f5f9' : '#0f172a'}">
+          <strong style="color:#dc2626;font-size:13px;display:block;margin-bottom:4px">Pickup Location Pin</strong>
+          <div style="color:${isDark ? '#94a3b8' : '#475569'}">${isDraggableMarker ? 'Drag marker to adjust exact pickup gate.' : 'Current incident location.'}</div>
+          <div style="font-family:monospace;font-size:11px;color:${isDark ? '#cbd5e1' : '#6b7280'};margin-top:4px">${selectedLocation[0].toFixed(5)}, ${selectedLocation[1].toFixed(5)}</div>
+          <div style="font-weight:700;margin-top:4px;${isSelectedInside ? 'color:#10b981' : 'color:#ef4444'}">${isSelectedInside ? '✓ Inside Pune Service Area' : '✕ Outside Supported Area'}</div>
+        </div>`;
+        infoWindow.setContent(html);
+        infoWindow.open(map, m as any);
+      });
+
+      if (isDraggableMarker) {
+        m.addListener('dragend', async () => {
+          const pos = m.position as google.maps.LatLngLiteral;
+          if (!pos || !onLocationSelect) return;
+          onLocationSelect(pos.lat, pos.lng);
+          try {
+            const geo = await reverseGeocodePune(pos.lat, pos.lng);
+            onLocationSelect(pos.lat, pos.lng, geo.address);
+          } catch (_) {}
+        });
+      }
+
+      selMarkerRef.current = m;
+    }
+  }, [mapReady, selectedLocation, isDraggableMarker, isSelectedInside, onLocationSelect]);
+
+  // ---- Step 7: Route polylines ---------------------------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    const map = mapRef.current;
+
+    const basePath = roadGeometry.map(([lat, lng]) => ({ lat, lng }));
+    const hasBase    = basePath.length > 1;
+    const hasTraffic = trafficSegments && trafficSegments.length > 0;
+
+    if (hasBase) {
+      if (!baseRouteRef.current) {
+        baseRouteRef.current = new google.maps.Polyline({
+          map,
+          geodesic: true,
+          strokeColor: '#3b82f6',
+          strokeOpacity: hasTraffic ? 0.35 : 0.92,
+          strokeWeight: 5,
+          zIndex: 10,
+        });
+      }
+      baseRouteRef.current.setPath(basePath);
+      baseRouteRef.current.setOptions({ strokeOpacity: hasTraffic ? 0.35 : 0.92, map });
+    } else if (baseRouteRef.current) {
+      baseRouteRef.current.setMap(null);
+      baseRouteRef.current = null;
+    }
+
+    // Traffic overlay segments
+    while (trafficLinesRef.current.length > (hasTraffic ? trafficSegments.length : 0)) {
+      trafficLinesRef.current.pop()?.setMap(null);
+    }
+
+    if (hasTraffic) {
+      trafficSegments.forEach((seg, i) => {
+        const segPath = seg.coordinates.map(([lat, lng]) => ({ lat, lng }));
+        if (trafficLinesRef.current[i]) {
+          trafficLinesRef.current[i].setPath(segPath);
+          trafficLinesRef.current[i].setOptions({ strokeColor: seg.color, map });
+        } else {
+          trafficLinesRef.current.push(new google.maps.Polyline({
+            map,
+            path: segPath,
+            geodesic: true,
+            strokeColor: seg.color,
+            strokeOpacity: 0.95,
+            strokeWeight: 6,
+            zIndex: 11,
+          }));
+        }
+      });
+    }
+
+    // Dijkstra fallback lines (from routePath) when no road geometry
+    if (routePath.length > 1 && !hasBase) {
+      const fallbackPath = routePath.map(n => ({ lat: n.lat, lng: n.lng }));
+      if (!baseRouteRef.current) {
+        baseRouteRef.current = new google.maps.Polyline({
+          map,
+          path: fallbackPath,
+          geodesic: true,
+          strokeColor: '#dc2626',
+          strokeOpacity: 0.7,
+          strokeWeight: 3,
+          zIndex: 9,
+        });
+      } else {
+        baseRouteRef.current.setPath(fallbackPath);
+        baseRouteRef.current.setOptions({ strokeColor: '#dc2626', strokeOpacity: 0.7, strokeWeight: 3, map });
+      }
+    }
+  }, [mapReady, roadGeometry, trafficSegments, routePath]);
+
+  // ---- Step 8: Auto-fit bounds on route trigger ----------------------------
+  useEffect(() => {
+    if (!mapReady || !mapRef.current) return;
+    if (autoFitRouteTrigger === undefined || autoFitRouteTrigger === lastFitTriggerRef.current) return;
+    lastFitTriggerRef.current = autoFitRouteTrigger;
+
+    const points = roadGeometry.length > 1 ? roadGeometry : null;
+    if (!points) return;
+
+    const bounds = new google.maps.LatLngBounds();
+    points.forEach(([lat, lng]) => bounds.extend({ lat, lng }));
+    mapRef.current.fitBounds(bounds, 60);
+  }, [mapReady, autoFitRouteTrigger, roadGeometry]);
+
+  // ---- Cleanup on unmount --------------------------------------------------
+  useEffect(() => {
+    return () => {
+      for (const m of ambMarkersRef.current.values())  m.map = null;
+      for (const m of hospMarkersRef.current.values()) m.map = null;
+      for (const m of emgMarkersRef.current.values())  m.map = null;
+      if (selMarkerRef.current) selMarkerRef.current.map = null;
+      baseRouteRef.current?.setMap(null);
+      trafficLinesRef.current.forEach(l => l.setMap(null));
+      ambMarkersRef.current.clear();
+      hospMarkersRef.current.clear();
+      emgMarkersRef.current.clear();
+    };
+  }, []);
+
+  // ---- Fit route button handler --------------------------------------------
+  const handleFitRoute = useCallback(() => {
+    if (!mapRef.current || roadGeometry.length < 2) return;
+    const bounds = new google.maps.LatLngBounds();
+    roadGeometry.forEach(([lat, lng]) => bounds.extend({ lat, lng }));
+    mapRef.current.fitBounds(bounds, 60);
+  }, [roadGeometry]);
+
+  // ---- No-key error state --------------------------------------------------
+  if (loadError === 'NO_KEY') {
+    return (
+      <div
+        style={{ height, width: '100%' }}
+        className="bg-resq-950 border border-resq-700 flex flex-col items-center justify-center gap-4 text-center px-6"
+      >
+        <AlertTriangle className="w-10 h-10 text-ops-amber" />
+        <div>
+          <p className="text-ops-amber font-display font-bold text-sm tracking-widest uppercase mb-1">Google Maps API Key Required</p>
+          <p className="text-resq-400 text-xs max-w-sm">
+            Add your key to <code className="text-ops-cyan bg-resq-800 px-1 py-0.5 rounded text-[11px]">frontend/.env</code>:
+          </p>
+          <pre className="mt-2 text-[11px] font-mono text-ops-cyan bg-resq-900 border border-resq-700 px-3 py-2 rounded text-left">
+            VITE_GOOGLE_MAPS_API_KEY=your_key_here{'\n'}
+            VITE_GOOGLE_MAPS_MAP_ID=your_map_id_here
+          </pre>
+          <p className="text-resq-500 text-[11px] mt-2">
+            Enable: Maps JS API · Places API · Geocoding API · Directions API<br/>
+            Create a Map ID at: console.cloud.google.com → Maps &amp; Earth
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError === 'LOAD_FAILED') {
+    return (
+      <div style={{ height, width: '100%' }} className="bg-resq-950 flex items-center justify-center">
+        <div className="text-center">
+          <AlertTriangle className="w-8 h-8 text-ops-red mx-auto mb-2" />
+          <p className="text-ops-red text-sm font-semibold">Failed to load Google Maps</p>
+          <p className="text-resq-400 text-xs mt-1">Check API key, billing, and network connection.</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- Render --------------------------------------------------------------
   return (
     <div
-      style={{ height, width: '100%', borderRadius: '1rem', overflow: 'hidden' }}
-      className="border border-white/10 shadow-2xl relative bg-slate-950 flex flex-col"
+      style={{ height, width: '100%', overflow: 'hidden' }}
+      className="rg-map-shell relative bg-resq-950 flex flex-col"
     >
-      {/* Top Banner Status Info */}
-      <div className="absolute top-2 left-2 right-2 z-[1000] flex items-center justify-between pointer-events-none gap-2">
-        <div className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/10 shadow-lg text-[11px] font-bold text-slate-200 pointer-events-auto flex items-center gap-2">
-          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Pune Service Area Polygon Active</span>
-          {selectedLocation && (
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase ${
-                isSelectedInside
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                  : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-              }`}
-            >
-              {isSelectedInside ? '✓ Inside Service Boundary' : '✕ Outside Service Area'}
-            </span>
-          )}
+      {/* Map container */}
+      <div
+        ref={containerRef}
+        style={{
+          height: '100%',
+          width: '100%',
+          display: mapReady ? 'block' : 'none',
+        }}
+      />
+
+      {/* Loading state */}
+      {!mapReady && !loadError && (
+        <div className="flex-1 flex items-center justify-center text-slate-400 text-sm gap-3">
+          <svg className="animate-spin w-5 h-5 text-ops-cyan" viewBox="0 0 24 24" fill="none">
+            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/>
+          </svg>
+          <span className="font-display tracking-widest uppercase text-xs text-resq-400">Loading Google Maps…</span>
         </div>
-
-        {/* Engine indicator badge */}
-        <div className="bg-slate-900/90 backdrop-blur-md px-2.5 py-1 rounded-xl border border-white/10 text-[10px] text-slate-400 pointer-events-auto flex items-center gap-1.5">
-          <span
-            className={`w-2 h-2 rounded-full ${
-              useGoogleMap ? 'bg-blue-400' : 'bg-emerald-400'
-            } animate-pulse`}
-          />
-          <span className="font-semibold text-white">
-            {useGoogleMap ? 'Google Maps API' : 'Leaflet / OSM GIS Engine'}
-          </span>
-        </div>
-      </div>
-
-      {/* Map Rendering Container */}
-      {useGoogleMap ? (
-        <div ref={googleMapRef} style={{ height: '100%', width: '100%' }} />
-      ) : (
-        <MapContainer
-          center={center}
-          zoom={zoom}
-          zoomControl={true}
-          style={{ height: '100%', width: '100%' }}
-        >
-          <ChangeView center={center} zoom={zoom} />
-          <LocationPicker onSelect={onLocationSelect} />
-
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-
-          {/* Pune Operational Service Area Boundary Polygon */}
-          {showServiceBoundary && (
-            <Polygon
-              positions={PUNE_SERVICE_AREA_POLYGON}
-              pathOptions={{
-                color: '#10b981',
-                weight: 2,
-                opacity: 0.8,
-                fillColor: '#10b981',
-                fillOpacity: 0.08,
-                dashArray: '4, 4',
-              }}
-            >
-              <Popup>
-                <div className="text-xs font-sans">
-                  <strong className="text-emerald-700 block text-sm">Pune Ambulance Service Boundary</strong>
-                  Encompasses PMC, PCMC, Hinjewadi, Wakad, Hadapsar, Kharadi, Katraj, and contiguous urban zones.
-                </div>
-              </Popup>
-            </Polygon>
-          )}
-
-          {/* Selected Patient Pickup Marker (Interactive & Draggable) */}
-          {selectedLocation && (
-            <Marker
-              position={selectedLocation}
-              draggable={isDraggableMarker}
-              eventHandlers={{
-                dragend: handleMarkerDragEnd,
-              }}
-              ref={markerRef}
-              icon={createIcon(isSelectedInside ? '#dc2626' : '#9333ea', 'Pickup Location', true)}
-            >
-              <Popup>
-                <div className="text-xs space-y-1 font-sans">
-                  <strong className="text-rose-600 block text-sm">Pickup Location Pin</strong>
-                  <div>
-                    {isDraggableMarker ? (
-                      <span className="text-slate-600">Drag marker to adjust exact pickup gate or landmark.</span>
-                    ) : (
-                      <span className="text-slate-600">Current incident location.</span>
-                    )}
-                  </div>
-                  <div className="font-mono text-[11px] text-slate-500 pt-1">
-                    {selectedLocation[0].toFixed(5)}, {selectedLocation[1].toFixed(5)}
-                  </div>
-                  <div className="pt-1">
-                    <span
-                      className={`font-bold ${
-                        isSelectedInside ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
-                    >
-                      {isSelectedInside ? '✓ Inside Pune Service Area' : '✕ Outside Supported Area'}
-                    </span>
-                  </div>
-                </div>
-              </Popup>
-            </Marker>
-          )}
-
-          {/* Active Ambulances */}
-          {ambulances.map((amb) => (
-            <Marker
-              key={amb.ambulance_id || amb.id}
-              position={[amb.current_lat, amb.current_lng]}
-              icon={createIcon('#2563eb', amb.ambulance_id || 'AMB')}
-            >
-              <Popup>
-                <div className="text-xs font-sans">
-                  <strong className="text-blue-700">{amb.ambulance_id}</strong> ({amb.type})<br />
-                  Status: <strong>{amb.status}</strong><br />
-                  Driver: {amb.driver_name || 'Standby'}<br />
-                  Equipment: {amb.equipment}
-                </div>
-              </Popup>
-            </Marker>
-          ))}
-
-          {/* Hospitals */}
-          {hospitals.map((hosp) => (
-            <Marker
-              key={hosp.hospital_id || hosp.id}
-              position={[hosp.latitude, hosp.longitude]}
-              icon={createIcon('#059669', hosp.node_id || 'HSP')}
-            >
-              <Popup>
-                <div className="text-xs font-sans">
-                  <strong className="text-emerald-700">{hosp.name}</strong><br />
-                  {hosp.address}<br />
-                  Helpline: {hosp.phone}
-                </div>
-              </Popup>
-            </Marker>
-          ))}
-
-          {/* Emergencies */}
-          {emergencies.map((emg) => (
-            <Marker
-              key={emg.emergency_id || emg.id}
-              position={[emg.latitude, emg.longitude]}
-              icon={createIcon(emg.severity === 'CRITICAL' ? '#b91c1c' : '#ea580c', emg.emergency_id)}
-            >
-              <Popup>
-                <div className="text-xs font-sans">
-                  <strong>{emg.emergency_id}</strong><br />
-                  Patient: {emg.patient_name || 'Anonymous'}<br />
-                  Type: {emg.emergency_type} ({emg.severity})<br />
-                  Status: <strong>{emg.status}</strong><br />
-                  Address: {emg.address}
-                </div>
-              </Popup>
-            </Marker>
-          ))}
-
-          {/* Dijkstra Shortest-Path Route Polyline */}
-          {polylineCoords.length > 1 && (
-            <>
-              <Polyline
-                positions={polylineCoords}
-                pathOptions={{ color: '#dc2626', weight: 4, dashArray: '8, 8', opacity: 0.9 }}
-              />
-              {routePath.map((node, i) => (
-                <Marker
-                  key={`route-node-${i}`}
-                  position={[node.lat, node.lng]}
-                  icon={createIcon('#7c3aed', node.name)}
-                >
-                  <Popup>
-                    <div className="text-xs font-sans">
-                      <strong>Way Node {i + 1}: {node.name}</strong> ({node.id})<br />
-                      Shortest-Path Graph Node
-                    </div>
-                  </Popup>
-                </Marker>
-              ))}
-            </>
-          )}
-        </MapContainer>
       )}
 
-      {/* Map Legend Overlay */}
-      <div className="absolute bottom-2 left-2 bg-slate-900/90 backdrop-blur-md p-2.5 rounded-xl shadow-lg border border-white/10 text-[10px] z-[1000] space-y-1">
-        <div className="font-bold text-slate-300">Pune Service Area GIS Legend</div>
-        <div className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 border border-emerald-300"></span> Service Boundary Polygon
-        </div>
-        <div className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2.5 rounded-full bg-rose-600 border border-white"></span> Pickup Location Marker
-        </div>
-        <div className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2.5 rounded-full bg-blue-600"></span> Ambulance Unit
-        </div>
-        <div className="flex items-center gap-1.5 text-slate-300">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span> Hospital Hub
-        </div>
-        {polylineCoords.length > 1 && (
-          <div className="flex items-center gap-1.5 text-rose-400 font-semibold">
-            <span className="w-3 h-0.5 bg-rose-500 border-t border-dashed"></span> Dijkstra Route
+      {/* Engine badge */}
+      {mapReady && (
+        <div className="absolute top-2 right-2 z-[1000] pointer-events-none">
+          <div className="bg-resq-900/95 px-2.5 py-1 border border-resq-650 text-[10px] flex items-center gap-1.5 font-display tracking-widest uppercase">
+            <span className="w-2 h-2 bg-ops-cyan" />
+            <span className="font-semibold text-white">Google Maps API</span>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Google Maps Credentials Notification Notice */}
-      {!googleKeyConfigured && (
-        <div className="absolute bottom-2 right-2 max-w-xs bg-slate-900/90 backdrop-blur-md p-2 rounded-xl border border-amber-500/30 text-[10px] text-amber-300 z-[1000] hidden sm:block">
-          <span className="font-bold block text-amber-200">GIS Engine Status</span>
-          Leaflet + OpenStreetMap engine active. To enable Google Maps JS & Places Autocomplete, configure{' '}
-          <code className="bg-black/40 px-1 py-0.5 rounded text-[9px] text-amber-100">
-            VITE_GOOGLE_MAPS_API_KEY
-          </code>.
+      {/* Fit Route button */}
+      {mapReady && roadGeometry.length > 1 && (
+        <div className="absolute top-10 right-2 z-[1000]">
+          <button
+            onClick={handleFitRoute}
+            className="bg-resq-900 hover:bg-resq-800 text-white text-xs font-display tracking-widest uppercase px-3 py-1.5 border border-resq-650 flex items-center gap-1.5 cursor-pointer"
+            title="Fit view to current road route"
+          >
+            <Maximize2 className="w-3.5 h-3.5 text-ops-cyan" />
+            <span>Fit Route</span>
+          </button>
+        </div>
+      )}
+
+      {/* Fleet & Traffic Legend */}
+      {mapReady && (
+        <div className="absolute bottom-2 left-2 bg-resq-900/95 p-2.5 border border-resq-650 text-[10px] z-[1000] space-y-1.5 max-w-xs">
+          <div className="font-display tracking-widest uppercase font-semibold text-resq-200 flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <Layers className="w-3.5 h-3.5 text-ops-cyan" />
+              <span>Fleet &amp; traffic legend</span>
+            </div>
+            <span className="text-[9px] text-resq-400 font-mono">70+ Fleet</span>
+          </div>
+          <div className="grid grid-cols-2 gap-1 py-1 border-y border-resq-750 text-[10px]">
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-emerald-500" /><span className="text-emerald-300 font-semibold text-[9px]">Available</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-pink-500" /><span className="text-pink-300 font-semibold text-[9px]">Transporting</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-amber-500" /><span className="text-amber-300 font-semibold text-[9px]">En Route</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-cyan-400" /><span className="text-cyan-300 font-semibold text-[9px]">Selected Unit</span></div>
+          </div>
+          <div className="flex items-center justify-between pt-0.5 text-[9px]">
+            <span className="text-resq-400">Traffic:</span>
+            <div className="flex items-center gap-2">
+              <span className="flex items-center gap-1 text-emerald-400 font-semibold"><span className="w-2 h-2 bg-emerald-500" /> Low</span>
+              <span className="flex items-center gap-1 text-amber-400 font-semibold"><span className="w-2 h-2 bg-amber-500" /> Mod</span>
+              <span className="flex items-center gap-1 text-rose-400 font-semibold"><span className="w-2 h-2 bg-rose-500" /> Heavy</span>
+            </div>
+          </div>
         </div>
       )}
     </div>

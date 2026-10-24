@@ -38,7 +38,14 @@
 #include <vector>
 #include <algorithm>
 #include <stdexcept>
-#include <direct.h>   // for _mkdir
+#ifdef _WIN32
+#include <direct.h>
+#define MKDIR(p) _mkdir(p)
+#else
+#include <sys/stat.h>
+#define MKDIR(p) mkdir((p), 0755)
+#endif
+#include "../include/SmsService.h"  // SMS Notification Service
 
 using json = nlohmann::json;
 
@@ -210,6 +217,11 @@ static void createEmergencyRequest(const json& body, const std::string& source,
     db.addAuditLog(eid, source + "_REQUEST_SUBMITTED", createdBy,
         "Type:" + eType + " Severity:" + severity);
 
+    // ── Send SMS confirmation to patient (async, fire-and-forget) ────────────
+    if (!contact.empty()) {
+        SmsService::getInstance().sendEmergencyBookingSms(eid, contact, name, "PENDING", true);
+    }
+
     created(res, {
         {"emergencyId", eid},
         {"status",      "PENDING"},
@@ -232,20 +244,47 @@ int main() {
         << "============================================================\n\n";
 
     // Ensure data directory exists
-    _mkdir("data"); // silently ignores EEXIST
+    MKDIR("data"); // silently ignores EEXIST
 
     Database    db("data/ambulance.db");
     AuthService auth(8);
     db.createTables();
     Seeder::seedIfEmpty(db, auth);
+    Seeder::seedFleetExpansion(db, auth); // Idempotently grow fleet to 70
+
+    // ── SMS Notification Service (reads env vars; mock mode by default) ─────────
+    SmsService::getInstance().init(&db);
 
     // ── Initialise C++ EMS engine (in-memory DS/OOPS) ─────────────────────────
     EmergencyManagementSystem ems;
     ems.seedSampleData();
 
     // Sync counter so generated IDs don't collide with existing DB records
-    auto existingRows = db.query("SELECT COUNT(*) as n FROM emergency_requests;");
-    if (!existingRows.empty()) g_reqCounter = existingRows[0]["n"].get<int>();
+    // Extract max numeric suffix for today's emergency IDs or fall back to total count
+    std::time_t tnow = std::time(nullptr);
+    std::tm* tlt = std::localtime(&tnow);
+    std::ostringstream todayPrefix;
+    todayPrefix << "EMG-"
+                << (1900 + tlt->tm_year)
+                << std::setw(2) << std::setfill('0') << (tlt->tm_mon + 1)
+                << std::setw(2) << std::setfill('0') << tlt->tm_mday << "-%";
+    auto maxRows = db.query(
+        "SELECT emergency_id FROM emergency_requests WHERE emergency_id LIKE ? ORDER BY emergency_id DESC LIMIT 1;",
+        {todayPrefix.str()});
+    if (!maxRows.empty()) {
+        std::string lastId = maxRows[0]["emergency_id"].get<std::string>();
+        size_t lastDash = lastId.rfind('-');
+        if (lastDash != std::string::npos && lastDash + 1 < lastId.length()) {
+            try {
+                g_reqCounter = std::stoi(lastId.substr(lastDash + 1));
+            } catch (...) {
+                g_reqCounter = 20;
+            }
+        }
+    } else {
+        auto existingRows = db.query("SELECT COUNT(*) as n FROM emergency_requests;");
+        if (!existingRows.empty()) g_reqCounter = existingRows[0]["n"].get<int>();
+    }
 
     // ── HTTP Server setup ─────────────────────────────────────────────────────
     HttpServer svr;
@@ -394,25 +433,67 @@ int main() {
             std::string reason = body.value("reason","Cancelled by dispatcher");
             json reqData = db.getEmergencyByCode(eid);
             if(reqData.is_null()){notFound(res,"Emergency not found");return;}
-            std::string cs = reqData.value("status","");
+            std::string cs = (reqData.contains("status") && !reqData["status"].is_null()) ? reqData["status"].get<std::string>() : "";
             if(cs=="COMPLETED"||cs=="CANCELLED"){
                 badRequest(res,"Cannot cancel a "+cs+" emergency");return;}
 
-            std::string ambCode = reqData.value("ambulance_code","");
+            std::string ambCode = (reqData.contains("ambulance_code") && !reqData["ambulance_code"].is_null()) ? reqData["ambulance_code"].get<std::string>() : "";
             if(!ambCode.empty()){
                 db.updateAmbulanceStatus(ambCode,"AVAILABLE");
                 auto dRows = db.query(
                     "SELECT d.id FROM drivers d JOIN ambulances a ON d.ambulance_id=a.id WHERE a.ambulance_id=?;",
                     {ambCode});
-                if(!dRows.empty()) db.updateDriverStatus(dRows[0]["id"].get<int>(),"AVAILABLE");
+                if(!dRows.empty() && !dRows[0]["id"].is_null()) db.updateDriverStatus(dRows[0]["id"].get<int>(),"AVAILABLE");
             }
             db.cancelEmergency(eid,reason);
-            int reqDbId = reqData["id"].get<int>();
+            int reqDbId = reqData.value("id", 0);
             db.addStatusHistory(eid,reqDbId,"CANCELLED",reason,ti.userId);
             ems.cancelRequest(eid,reason,ti.userId);
             db.addAuditLog(eid,"CANCELLED",ti.userId,reason);
             ok(res,{{"emergencyId",eid},{"status","CANCELLED"},{"reason",reason}});
         } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // DELETE /api/emergencies/:id — permanent deletion with DB cleanup & ambulance release
+    svr.Delete("/api/emergencies/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string eid = req.params.count("id") ? req.params.at("id") : "";
+        if (eid.empty()) { badRequest(res, "Incident ID is required"); return; }
+
+        try {
+            json reqData = db.getEmergencyByCode(eid);
+            if(reqData.is_null()){ notFound(res, "Incident " + eid + " not found"); return; }
+
+            // Release any assigned ambulance back to AVAILABLE before permanent deletion
+            std::string ambCode = (reqData.contains("ambulance_code") && !reqData["ambulance_code"].is_null()) ? reqData["ambulance_code"].get<std::string>() : "";
+            if(!ambCode.empty()){
+                db.updateAmbulanceStatus(ambCode, "AVAILABLE");
+                auto dRows = db.query(
+                    "SELECT d.id FROM drivers d JOIN ambulances a ON d.ambulance_id=a.id WHERE a.ambulance_id=?;",
+                    {ambCode});
+                if(!dRows.empty() && !dRows[0]["id"].is_null()) db.updateDriverStatus(dRows[0]["id"].get<int>(), "AVAILABLE");
+            }
+
+            // Sync with in-memory EMS engine
+            ems.cancelRequest(eid, "Incident permanently deleted by dispatcher", ti.userId);
+
+            // Execute persistent relational deletion in SQLite
+            bool deleted = db.deleteEmergency(eid);
+            if (!deleted) {
+                serverError(res, "Failed to delete incident " + eid);
+                return;
+            }
+
+            std::cout << "[REST API] Incident " << eid << " permanently deleted by " << ti.userId << "\n";
+            ok(res, {
+                {"success", true},
+                {"emergencyId", eid},
+                {"deleted", true},
+                {"message", "Incident permanently removed from database"}
+            });
+        } catch(const std::exception& e){
+            serverError(res, std::string("Deletion error: ") + e.what());
+        }
     });
 
     // =========================================================================
@@ -478,6 +559,14 @@ int main() {
             cand["isRecommended"] = (rec.found && rec.ambulanceId == ambCode);
             allCandidates.push_back(cand);
         }
+
+        // Sort all candidates by etaMinutes (ascending), then distanceKm
+        std::sort(allCandidates.begin(), allCandidates.end(), [](const json& a, const json& b) {
+            double etaA = a.value("etaMinutes", 9999.0);
+            double etaB = b.value("etaMinutes", 9999.0);
+            if (std::abs(etaA - etaB) > 0.001) return etaA < etaB;
+            return a.value("distanceKm", 9999.0) < b.value("distanceKm", 9999.0);
+        });
 
         if(!rec.found && allCandidates.empty()){
             ok(res,{{"found",false},{"message",rec.reason},
@@ -578,6 +667,20 @@ int main() {
 
             ems.confirmAssignment(eid,ambCode,hospCode);
             db.addAuditLog(eid,"ASSIGNED",ti.userId,"Ambulance:"+ambCode);
+
+            // ── SMS notification: ambulance assigned ──────────────────────────
+            {
+                std::string patientContact = reqData.value("contactNumber","");
+                if (patientContact.empty()) patientContact = reqData.value("contact_number","");
+                std::string patientName    = reqData.value("patientName","");
+                if (patientName.empty()) patientName = reqData.value("patient_name","");
+                std::string driverName     = ambData.value("driver_name","");
+                if (!patientContact.empty()) {
+                    SmsService::getInstance().sendAmbulanceAssignedSms(
+                        eid, patientContact, ambCode, driverName, "", eta, true);
+                }
+            }
+
             ok(res,{{"emergencyId",eid},{"ambulanceId",ambCode},
                     {"status","ASSIGNED"},{"message","Ambulance assigned successfully"}});
         } catch(const json::exception& e){badRequest(res,e.what());}

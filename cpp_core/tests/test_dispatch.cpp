@@ -234,6 +234,33 @@ void test_graph() {
     double t = Graph::estimateTravelTime(10.0, 30.0);
     ASSERT_EQ(t, 20.0); // 10 km at 30 km/h = 20 min
     PASS();
+
+    TEST("Dijkstra: known weighted triangle graph shortest path");
+    Graph customGraph;
+    customGraph.addNode("A", "Node A", 18.50, 73.80);
+    customGraph.addNode("B", "Node B", 18.51, 73.81);
+    customGraph.addNode("C", "Node C", 18.52, 73.82);
+    // Path A -> B -> C = 5 + 3 = 8 min (8 km)
+    // Direct edge A -> C = 15 min (15 km)
+    customGraph.addEdge("A", "B", 5.0, 5.0, true);
+    customGraph.addEdge("B", "C", 3.0, 3.0, true);
+    customGraph.addEdge("A", "C", 15.0, 15.0, true);
+    auto customRes = customGraph.dijkstra("A", "C");
+    ASSERT_TRUE(customRes.found);
+    ASSERT_EQ(customRes.totalWeight, 8.0);
+    ASSERT_EQ(customRes.totalDistanceKm, 8.0);
+    ASSERT_EQ(customRes.path.size(), 3u);
+    ASSERT_EQ(customRes.path[0], "A");
+    ASSERT_EQ(customRes.path[1], "B");
+    ASSERT_EQ(customRes.path[2], "C");
+    PASS();
+
+    TEST("Dijkstra: disconnected / unreachable destination handling");
+    customGraph.addNode("ISOLATED", "Isolated Node", 18.60, 73.90);
+    auto unreachRes = customGraph.dijkstra("A", "ISOLATED");
+    ASSERT_TRUE(!unreachRes.found);
+    ASSERT_TRUE(unreachRes.path.empty());
+    PASS();
 }
 
 // ─── Test: EMS Dispatch Workflow ──────────────────────────────────────────────

@@ -32,31 +32,31 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <ToastContext.Provider value={{ toast }}>
       {children}
-      {/* Toast Overlay Container */}
-      <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-3">
+      <div className="fixed top-16 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none px-3">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto rounded-2xl p-4 shadow-2xl border text-xs flex items-start gap-3 backdrop-blur-xl animate-in fade-in slide-in-from-top-4 duration-300 ${
+            className={`pointer-events-auto p-3.5 steel-frame text-xs flex items-start gap-3 border-l-2 ${
               t.type === 'success'
-                ? 'bg-slate-900/95 border-emerald-500/40 text-emerald-200'
+                ? 'border-l-ops-teal border-ops-teal-border text-emerald-200'
                 : t.type === 'error'
-                ? 'bg-slate-900/95 border-rose-500/40 text-rose-200'
-                : 'bg-slate-900/95 border-blue-500/40 text-blue-200'
+                ? 'border-l-ops-red border-ops-red-border text-red-200'
+                : 'border-l-ops-cyan border-ops-cyan-border text-cyan-100'
             }`}
           >
-            {t.type === 'success' && <CheckCircle2 className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />}
-            {t.type === 'error' && <AlertCircle className="w-5 h-5 text-rose-400 flex-shrink-0 mt-0.5" />}
-            {t.type === 'info' && <Info className="w-5 h-5 text-blue-400 flex-shrink-0 mt-0.5" />}
+            {t.type === 'success' && <CheckCircle2 className="w-4 h-4 text-ops-teal flex-shrink-0 mt-0.5" />}
+            {t.type === 'error' && <AlertCircle className="w-4 h-4 text-ops-red flex-shrink-0 mt-0.5" />}
+            {t.type === 'info' && <Info className="w-4 h-4 text-ops-cyan flex-shrink-0 mt-0.5" />}
 
             <div className="flex-1 min-w-0">
-              {t.title && <div className="font-extrabold text-white text-sm leading-tight mb-0.5">{t.title}</div>}
-              <div className="text-slate-300 font-medium leading-relaxed">{t.message}</div>
+              {t.title && <div className="font-display tracking-wide uppercase font-semibold text-white text-[13px] leading-tight mb-0.5">{t.title}</div>}
+              <div className="text-resq-300 leading-relaxed">{t.message}</div>
             </div>
 
             <button
               onClick={() => removeToast(t.id)}
-              className="text-slate-400 hover:text-white p-1 rounded-lg transition"
+              className="text-resq-500 hover:text-white p-1 transition"
+              aria-label="Dismiss notification"
             >
               <X className="w-4 h-4" />
             </button>

@@ -1,0 +1,36 @@
+# Root .gitignore for Course Project
+node_modules/
+dist/
+dist-ssr/
+*.log
+*.exe
+*.o
+*.obj
+*.backup
+*.db-shm
+*.db-wal
+
+# Build artifacts
+backend_cpp/build/
+cpp_core/build/
+
+# SQLite database files (runtime data — not source code)
+*.db
+*.db-shm
+*.db-wal
+
+# Routes cache (large generated file)
+frontend/routes_cache.json
+
+# Local env files (never commit these — they contain localhost or secrets)
+.env
+.env.local
+.env.*.local
+frontend/.env
+frontend/.env.local
+backend_cpp/.env
+
+# IDE
+.vscode/
+.idea/
+.DS_Store

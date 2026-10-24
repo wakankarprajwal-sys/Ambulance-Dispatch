@@ -110,6 +110,7 @@ public:
     json   getActiveEmergencies();
     bool   updateEmergencyStatus(const std::string& emergencyId, const std::string& status);
     bool   cancelEmergency(const std::string& emergencyId, const std::string& reason);
+    bool   deleteEmergency(const std::string& emergencyId);
     bool   setEmergencyAssignment(const std::string& emergencyId,
                                   int ambulanceDbId, int hospitalDbId);
 

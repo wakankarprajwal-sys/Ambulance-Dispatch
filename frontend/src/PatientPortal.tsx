@@ -5,75 +5,106 @@ import { searchPunePlaces, reverseGeocodePune } from './placesService';
 import type { PlaceSuggestion } from './placesService';
 import { isPointInPuneServiceArea, OUT_OF_SERVICE_MESSAGE } from './serviceArea';
 import { useToast } from './ToastContext';
+import { notifyDispatcherWebhook, playEmergencyAlertSound } from './soundService';
 import {
-  AlertCircle,
+  AlertTriangle,
+  Phone,
   PhoneCall,
-  Navigation,
-  Activity,
+  MapPin,
+  Ambulance,
   HeartPulse,
   Flame,
-  Baby,
+  Activity,
   Stethoscope,
-  Sparkles,
-  ArrowRight,
-  ShieldCheck,
-  MapPin,
-  Clock,
-  Ambulance,
+  Users,
   CheckCircle2,
-  Search,
+  Navigation,
   Loader2,
-  X,
-  AlertTriangle,
-  Move,
-  Radar,
-  Building2,
+  Clock,
+  ShieldCheck,
   RotateCcw,
-  Radio,
+  Sparkles,
+  Check,
+  X,
 } from 'lucide-react';
+
+const EMERGENCY_TYPES = [
+  { id: 'CARDIAC', label: 'Cardiac Arrest / Chest Pain', desc: 'Heart attack, sudden collapse', icon: HeartPulse, priority: 'CRITICAL', color: 'text-rose-600 bg-rose-50 border-rose-200 dark:bg-rose-950/40 dark:border-rose-900/60' },
+  { id: 'ACCIDENT', label: 'Road Accident / Trauma', desc: 'Vehicular collision, heavy bleeding', icon: Flame, priority: 'CRITICAL', color: 'text-amber-600 bg-amber-50 border-amber-200 dark:bg-amber-950/40 dark:border-amber-900/60' },
+  { id: 'BREATHING', label: 'Severe Breathlessness', desc: 'Asthma, choking, respiratory distress', icon: Activity, priority: 'HIGH', color: 'text-teal-600 bg-teal-50 border-teal-200 dark:bg-teal-950/40 dark:border-teal-900/60' },
+  { id: 'OTHER', label: 'General Medical Emergency', desc: 'High fever, seizure, stroke, urgent care', icon: Stethoscope, priority: 'MEDIUM', color: 'text-blue-600 bg-blue-50 border-blue-200 dark:bg-blue-950/40 dark:border-blue-900/60' },
+];
 
 export const PatientPortal: React.FC = () => {
   const { toast } = useToast();
+
+  // Mode: 'home' (initial hero) -> 'form' (request intake) -> 'tracking' (live confirmation)
+  const [viewMode, setViewMode] = useState<'home' | 'form' | 'tracking'>('home');
+
+  // Form Fields
   const [patientName, setPatientName] = useState('');
   const [contactNumber, setContactNumber] = useState('');
-  const [address, setAddress] = useState('Shivajinagar, Central Pune');
+  const [numberOfPatients, setNumberOfPatients] = useState<number>(1);
   const [emergencyType, setEmergencyType] = useState('CARDIAC');
-  const [severity, setSeverity] = useState('CRITICAL');
-  const [location, setLocation] = useState<[number, number]>([18.5308, 73.8475]); // Shivajinagar default
+  const [severity, setSeverity] = useState<'CRITICAL' | 'HIGH' | 'MEDIUM'>('CRITICAL');
+  const [notes, setNotes] = useState('');
+  const [honeypot, setHoneypot] = useState(''); // Anti-spam honeypot
+
+  // Location & Map State
+  const [address, setAddress] = useState('Shivajinagar, Central Pune');
+  const [location, setLocation] = useState<[number, number]>([18.5308, 73.8475]);
   const [locationFromGPS, setLocationFromGPS] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [activeEmergencyId, setActiveEmergencyId] = useState<string | null>(null);
-  const [trackingData, setTrackingData] = useState<any | null>(null);
-  const [trackInputId, setTrackInputId] = useState('');
-  const [lastUpdated, setLastUpdated] = useState<string>('');
-
-  // Search & Places Autocomplete state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-
-  // GPS State
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsError, setGpsError] = useState<string | null>(null);
-
-  // Geographic validation state
-  const [isLocationResolved, setIsLocationResolved] = useState(true);
   const [isInsideServiceArea, setIsInsideServiceArea] = useState(true);
 
-  // Booking result/confirmation state
-  const [bookingError, setBookingError] = useState<string | null>(null);
-
+  // Search Places Autocomplete
+  const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const searchContainerRef = useRef<HTMLDivElement>(null);
 
-  // Validate current location whenever coordinates change
+  // Review / Confirmation Modal
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+
+  // Submission & Tracking State
+  const [submitting, setSubmitting] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
+  const [activeEmergencyId, setActiveEmergencyId] = useState<string | null>(null);
+  const [trackingData, setTrackingData] = useState<any | null>(null);
+  const [lastSubmitTime, setLastSubmitTime] = useState<number>(0);
+  const [refreshingTracking, setRefreshingTracking] = useState(false);
+
+  // Auto-detect location on initial load for faster emergency action
+  useEffect(() => {
+    if ('geolocation' in navigator && !locationFromGPS) {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          setLocation([lat, lng]);
+          setLocationFromGPS(true);
+          setIsInsideServiceArea(isPointInPuneServiceArea(lat, lng));
+          try {
+            const geo = await reverseGeocodePune(lat, lng);
+            setAddress(geo.address);
+          } catch {
+            setAddress(`GPS Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+          }
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 5000 }
+      );
+    }
+  }, []);
+
+  // Check boundary on location change
   useEffect(() => {
     const inside = isPointInPuneServiceArea(location[0], location[1]);
     setIsInsideServiceArea(inside);
   }, [location]);
 
-  // Click outside listener for suggestions popup
+  // Click outside to close place suggestions
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (searchContainerRef.current && !searchContainerRef.current.contains(e.target as Node)) {
@@ -84,35 +115,30 @@ export const PatientPortal: React.FC = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Debounced search query handler
+  // Search debounce
   useEffect(() => {
     if (!searchQuery || searchQuery.trim().length < 2) {
       setSuggestions([]);
-      setSearchError(null);
       return;
     }
 
     const timer = setTimeout(async () => {
-      setIsSearching(true);
-      setSearchError(null);
+      setSearchLoading(true);
       try {
         const results = await searchPunePlaces(searchQuery);
         setSuggestions(results);
         setShowSuggestions(true);
-        if (results.length === 0) {
-          setSearchError(`No Pune address or landmark found for "${searchQuery}". Try a nearby area or hospital name.`);
-        }
-      } catch (err) {
-        setSearchError('Address search service is temporarily unavailable. You can click or drag directly on the map.');
+      } catch {
+        // silent fallback
       } finally {
-        setIsSearching(false);
+        setSearchLoading(false);
       }
-    }, 280);
+    }, 250);
 
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
-  // Periodic polling for active emergency status
+  // Periodic tracking poll
   useEffect(() => {
     if (!activeEmergencyId) return;
 
@@ -124,11 +150,9 @@ export const PatientPortal: React.FC = () => {
     return () => clearInterval(interval);
   }, [activeEmergencyId]);
 
-  // GPS Detection Handler
   const requestGPS = () => {
-    setGpsError(null);
     if (!('geolocation' in navigator)) {
-      setGpsError('Geolocation is not supported by your browser. Please search your address or tap the map.');
+      toast({ type: 'error', title: 'GPS Unavailable', message: 'Geolocation is not supported by your browser.' });
       return;
     }
 
@@ -139,12 +163,10 @@ export const PatientPortal: React.FC = () => {
         const lng = pos.coords.longitude;
         setLocation([lat, lng]);
         setLocationFromGPS(true);
-        setIsLocationResolved(true);
 
         const inside = isPointInPuneServiceArea(lat, lng);
         setIsInsideServiceArea(inside);
 
-        // Reverse geocode to human-readable address
         try {
           const geo = await reverseGeocodePune(lat, lng);
           setAddress(geo.address);
@@ -154,384 +176,881 @@ export const PatientPortal: React.FC = () => {
         }
 
         if (!inside) {
-          setGpsError(OUT_OF_SERVICE_MESSAGE);
+          toast({ type: 'error', title: 'Outside Service Area', message: OUT_OF_SERVICE_MESSAGE });
         } else {
-          setGpsError(null);
-          toast({ type: 'success', title: 'Location Acquired', message: 'Accurate GPS coordinates identified inside Pune service area.' });
+          toast({ type: 'success', title: 'Location Verified', message: 'Current GPS location acquired inside Pune service grid.' });
         }
         setGpsLoading(false);
       },
-      (err) => {
+      () => {
         setGpsLoading(false);
-        switch (err.code) {
-          case err.PERMISSION_DENIED:
-            setGpsError('GPS permission was denied. You can search your address or click directly on the Pune map.');
-            break;
-          case err.POSITION_UNAVAILABLE:
-            setGpsError('Location signal unavailable. Please search for a nearby Pune landmark.');
-            break;
-          case err.TIMEOUT:
-            setGpsError('GPS request timed out. Please try again or search your landmark.');
-            break;
-          default:
-            setGpsError('Unable to detect location. Please use manual address search.');
-        }
+        toast({ type: 'error', title: 'GPS Access Denied', message: 'Please search your address or tap directly on the map.' });
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      { enableHighAccuracy: true, timeout: 8000 }
     );
   };
 
-  // Place Suggestion Picked
   const handleSelectPlace = (place: PlaceSuggestion) => {
     setLocation([place.lat, place.lng]);
     setAddress(place.formattedAddress);
     setSearchQuery(place.name);
     setShowSuggestions(false);
     setLocationFromGPS(false);
-    setIsLocationResolved(true);
-    setSearchError(null);
-
-    const inside = isPointInPuneServiceArea(place.lat, place.lng);
-    setIsInsideServiceArea(inside);
+    setIsInsideServiceArea(isPointInPuneServiceArea(place.lat, place.lng));
   };
 
-  // Map Click or Marker Drag Selection
   const handleMapLocationSelect = (lat: number, lng: number, resolvedAddr?: string) => {
     setLocation([lat, lng]);
     setLocationFromGPS(false);
-    setIsLocationResolved(true);
-
     if (resolvedAddr) {
       setAddress(resolvedAddr);
       setSearchQuery('');
     } else {
       setAddress(`Selected Location (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
     }
-
-    const inside = isPointInPuneServiceArea(lat, lng);
-    setIsInsideServiceArea(inside);
+    setIsInsideServiceArea(isPointInPuneServiceArea(lat, lng));
   };
 
-  // SOS Emergency Booking Submission
-  const handleSOS = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return; // Prevent duplicate submissions
+  const handleSubmitRequest = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (submitting) return;
 
-    setBookingError(null);
+    // Spam honeypot detection
+    if (honeypot) return;
 
-    // Front-end service area validation check
-    if (!isInsideServiceArea) {
-      setBookingError(OUT_OF_SERVICE_MESSAGE);
+    // Client-side rate limiting (cooldown: 15 seconds)
+    const now = Date.now();
+    if (now - lastSubmitTime < 15000) {
+      toast({ type: 'error', title: 'Rate Limited', message: 'Please wait a few seconds before submitting another request.' });
       return;
     }
 
-    if (!isLocationResolved) {
-      setBookingError('Please select and confirm a valid pickup location in Pune before requesting an ambulance.');
+    setSubmissionError(null);
+
+    // Validation
+    const cleanPhone = contactNumber.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      setSubmissionError('Please provide a valid 10-digit emergency contact phone number.');
+      toast({ type: 'error', title: 'Invalid Phone Number', message: 'A 10-digit phone number is required so paramedics can contact you.' });
+      return;
+    }
+
+    if (!isInsideServiceArea) {
+      setSubmissionError(OUT_OF_SERVICE_MESSAGE);
+      toast({ type: 'error', title: 'Outside Service Area', message: OUT_OF_SERVICE_MESSAGE });
       return;
     }
 
     setSubmitting(true);
+    setLastSubmitTime(now);
+
     try {
-      const res = await api.createEmergency({
+      const payload = {
         patientName: patientName.trim() || 'Emergency Patient',
-        contactNumber: contactNumber.trim() || 'Not Provided',
+        contactNumber: cleanPhone,
         address,
         latitude: location[0],
         longitude: location[1],
         locationFromGPS,
         emergencyType,
-        severity,
-        additionalInfo: 'Emergency requested from patient UI (validated Pune boundary)',
+        severity: severity,
+        numberOfPatients: Number(numberOfPatients) || 1,
+        additionalInfo: `${notes ? `Notes: ${notes} | ` : ''}Patients: ${numberOfPatients} | Severity: ${severity} | No-Login SOS App`,
         source: 'APP',
-      });
+      };
+
+      const res = await api.createEmergency(payload);
 
       if (res.emergencyId) {
         setActiveEmergencyId(res.emergencyId);
-        toast({ type: 'success', title: 'Request Transmitted', message: `Emergency incident ${res.emergencyId} logged with Pune EMS dispatch.` });
+        setViewMode('tracking');
+        setShowConfirmModal(false);
+        playEmergencyAlertSound();
+        notifyDispatcherWebhook({ ...payload, emergencyId: res.emergencyId });
+
+        toast({
+          type: 'success',
+          title: 'Ambulance Dispatched!',
+          message: `Emergency #${res.emergencyId} received by Pune CAD.`,
+        });
         fetchTracking(res.emergencyId);
       } else if (res.error) {
-        setBookingError(res.error);
-        toast({ type: 'error', title: 'Request Rejected', message: res.error });
-      } else {
-        setBookingError('Server returned unexpected response. Please try again.');
+        setSubmissionError(res.error);
+        toast({ type: 'error', title: 'Dispatch Failure', message: res.error });
       }
-    } catch (err: any) {
-      setBookingError(
-        'Failed to submit emergency request to backend server. Ensure backend is running on http://localhost:8080.'
-      );
+    } catch {
+      setSubmissionError('Could not reach the emergency dispatch server. Please call 108 or 112 directly right now.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const fetchTracking = async (id: string) => {
+  const handleOpenConfirmModal = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setSubmissionError(null);
+
+    const cleanPhone = contactNumber.replace(/\D/g, '');
+    if (cleanPhone.length < 10) {
+      setSubmissionError('Please enter a valid 10-digit mobile number for paramedic crew communication.');
+      toast({ type: 'error', title: 'Mobile Number Needed', message: 'Enter a 10-digit number so the driver can reach you.' });
+      return;
+    }
+
+    if (!isInsideServiceArea) {
+      setSubmissionError(OUT_OF_SERVICE_MESSAGE);
+      toast({ type: 'error', title: 'Outside Service Area', message: OUT_OF_SERVICE_MESSAGE });
+      return;
+    }
+
+    setShowConfirmModal(true);
+  };
+
+  const fetchTracking = async (id: string, isManualRefresh = false) => {
+    if (isManualRefresh) setRefreshingTracking(true);
     try {
       const res = await api.trackEmergency(id);
       setTrackingData(res);
-      setLastUpdated(new Date().toLocaleTimeString());
+      if (isManualRefresh) {
+        toast({ type: 'success', title: 'Status Refreshed', message: `Current Status: ${res.status || 'PENDING'}` });
+      }
     } catch (err) {
-      console.error('Failed to fetch tracking data', err);
+      console.error(err);
+      if (isManualRefresh) {
+        toast({ type: 'error', title: 'Network Error', message: 'Could not refresh tracking status.' });
+      }
+    } finally {
+      if (isManualRefresh) setRefreshingTracking(false);
     }
   };
 
-  const emergencyCategories = [
-    { id: 'CARDIAC', label: 'Cardiac Emergency', icon: HeartPulse, color: 'from-rose-500 to-red-600', ring: 'ring-rose-500' },
-    { id: 'ACCIDENT', label: 'Road Trauma / Crash', icon: Flame, color: 'from-amber-500 to-orange-600', ring: 'ring-amber-500' },
-    { id: 'BREATHING', label: 'Breathing Difficulty', icon: Activity, color: 'from-cyan-500 to-blue-600', ring: 'ring-cyan-500' },
-    { id: 'PREGNANCY', label: 'Maternity / Labor', icon: Baby, color: 'from-fuchsia-500 to-pink-600', ring: 'ring-fuchsia-500' },
-    { id: 'OTHER', label: 'General Medical', icon: Stethoscope, color: 'from-emerald-500 to-teal-600', ring: 'ring-emerald-500' },
-  ];
-
-  // Visual status lifecycle helpers
   const currentStatus = trackingData?.status || 'PENDING';
-  const isSearchingAmbulance = currentStatus === 'PENDING' || currentStatus === 'AWAITING_DISPATCH';
-  const isAssigned = currentStatus === 'ASSIGNED';
+  const isCancelled = currentStatus === 'CANCELLED';
+  const isAssigned = currentStatus === 'ASSIGNED' || currentStatus === 'EN_ROUTE';
   const isEnRoute = currentStatus === 'EN_ROUTE';
   const isArrived = currentStatus === 'ARRIVED' || currentStatus === 'PATIENT_PICKED_UP';
-  const isTransporting = currentStatus === 'HOSPITAL_REACHED' || currentStatus === 'TRANSPORTING';
   const isCompleted = currentStatus === 'COMPLETED';
-  const isCancelled = currentStatus === 'CANCELLED';
+
+  const stages = [
+    { title: 'Request Received', desc: 'Logged into EOC dispatch queue', done: true },
+    { title: 'Ambulance Dispatched', desc: trackingData?.ambulance_code ? `Unit ${trackingData.ambulance_code} en route` : 'Selecting nearest optimal unit', done: isAssigned || isEnRoute || isArrived || isCompleted },
+    { title: 'Arriving at Location', desc: isArrived ? 'Paramedic crew arrived on site' : 'Estimated arrival under 8 mins', done: isArrived || isCompleted },
+    { title: 'Completed', desc: 'Patient safely received at hospital', done: isCompleted },
+  ];
 
   return (
-    <div className="max-w-6xl mx-auto p-4 md:p-6 space-y-6">
-      {/* Top Banner Notice */}
-      <div className="glass-card rounded-2xl p-4 border border-amber-500/20 bg-gradient-to-r from-amber-500/10 via-slate-900 to-slate-900 flex items-center justify-between gap-4 shadow-xl">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-500/30 flex items-center justify-center flex-shrink-0">
-            <ShieldCheck className="w-5 h-5 text-amber-400" />
-          </div>
-          <div className="text-xs">
-            <span className="font-bold text-amber-300 block text-sm">
-              Pune Operational Emergency Dispatch Command
-            </span>
-            <span className="text-slate-400">
-              Active Dijkstra routing on Pune graph network (PMC & PCMC). For critical emergencies in India, dial <strong className="text-white">112</strong>.
-            </span>
-          </div>
+    <div className="w-full min-h-screen bg-slate-50 dark:bg-[#070a10] text-slate-900 dark:text-slate-100 flex flex-col font-sans pb-16 transition-colors duration-200">
+      {/* ─────────────────────────────────────────────────────────────
+          SAFETY WARNING BANNER (Prominent Medical Safety Notice)
+      ───────────────────────────────────────────────────────────── */}
+      <div className="bg-rose-50 dark:bg-rose-950/40 border-b border-rose-200 dark:border-rose-900/60 px-4 py-2.5 text-rose-900 dark:text-rose-200 text-xs sm:text-sm font-medium flex items-center justify-between gap-3 shadow-sm transition-colors duration-200">
+        <div className="flex items-center gap-2 max-w-4xl mx-auto">
+          <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+          <span>
+            <strong>Emergency Notice:</strong> If this is an immediate life-threatening emergency, call{' '}
+            <a href="tel:108" className="underline font-bold text-rose-700 dark:text-rose-300 hover:text-rose-800">108</a> or{' '}
+            <a href="tel:112" className="underline font-bold text-rose-700 dark:text-rose-300 hover:text-rose-800">112</a> immediately.
+            <span className="hidden sm:inline text-rose-700/80 dark:text-rose-300/80 ml-2">(Simulation & Prototype System)</span>
+          </span>
         </div>
-
-        <div className="hidden sm:flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 px-3.5 py-2 rounded-xl text-xs">
-          <PhoneCall className="w-4 h-4 text-rose-400 animate-pulse" />
-          <div>
-            <span className="text-[10px] text-rose-400 font-bold block">HELPLINE SIMULATOR</span>
-            <span className="font-mono font-bold text-white">+91-XXXX-XXXXXX</span>
-          </div>
-        </div>
+        <a
+          href="tel:108"
+          className="flex-shrink-0 touch-target-emergency inline-flex items-center gap-1.5 px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-full text-xs font-bold transition shadow-sm"
+        >
+          <Phone className="w-3.5 h-3.5" /> Call 108
+        </a>
       </div>
 
-      {/* ========================================================================= */}
-      {/* DEDICATED REAL-TIME BOOKING TRACKING SCREEN */}
-      {/* ========================================================================= */}
-      {activeEmergencyId && (
-        <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
-          {/* Main Status Header Card */}
-          <div className="glass-panel border-2 border-slate-700/60 rounded-3xl p-6 md:p-8 shadow-2xl relative overflow-hidden space-y-6">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-white/10 pb-6">
-              <div className="flex items-center gap-4">
-                {/* Stage-Specific Hero Icon / Animation */}
-                {isCompleted ? (
-                  <div className="w-14 h-14 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 checkmark-bounce">
-                    <CheckCircle2 className="w-8 h-8" />
-                  </div>
-                ) : isCancelled ? (
-                  <div className="w-14 h-14 rounded-2xl bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
-                    <X className="w-8 h-8" />
-                  </div>
-                ) : isSearchingAmbulance ? (
-                  <div className="relative w-14 h-14 rounded-2xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 overflow-hidden">
-                    <div className="absolute inset-0 bg-gradient-to-tr from-transparent via-amber-400/20 to-transparent radar-spinner" />
-                    <Radar className="w-7 h-7 relative z-10" />
-                  </div>
-                ) : (
-                  <div className="w-14 h-14 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
-                    <Ambulance className="w-7 h-7 animate-pulse" />
-                  </div>
-                )}
+      {/* ─────────────────────────────────────────────────────────────
+          1. HOME VIEW (One Big Red Button + Direct Helplines)
+      ───────────────────────────────────────────────────────────── */}
+      {viewMode === 'home' && (
+        <section className="flex-1 max-w-4xl w-full mx-auto px-4 py-8 md:py-16 flex flex-col items-center justify-center text-center">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-300 text-xs font-semibold mb-6">
+            <span className="w-2 h-2 rounded-full bg-teal-500 animate-pulse" />
+            Emergency Ambulance Assistance · Pune 24/7 Grid
+          </div>
 
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-black text-rose-400 tracking-wider uppercase block">
-                      INCIDENT REFERENCE
-                    </span>
-                    <span className="text-[10px] font-mono bg-white/10 px-2 py-0.5 rounded text-slate-300">
-                      {activeEmergencyId}
-                    </span>
-                  </div>
-                  <h2 className="text-2xl font-black text-white tracking-tight">
-                    {isSearchingAmbulance && 'Finding Nearest Available Ambulance...'}
-                    {isAssigned && 'Ambulance Assigned & Dispatching'}
-                    {isEnRoute && 'Ambulance En Route to Patient'}
-                    {isArrived && 'Ambulance Arrived at Pickup Location'}
-                    {isTransporting && 'Patient Transport to Hospital Active'}
-                    {isCompleted && 'Mission Successfully Completed'}
-                    {isCancelled && 'Emergency Request Cancelled'}
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    {isSearchingAmbulance && 'C++ Dijkstra graph solver evaluating shortest response nodes across Pune.'}
-                    {isAssigned && 'Unit dispatched by command center. Driver preparing immediate departure.'}
-                    {isEnRoute && 'Vehicle navigating Pune road network toward your registered coordinates.'}
-                    {isArrived && 'The medical team is on site at your confirmed pickup point.'}
-                    {isTransporting && 'Patient in transit toward assigned emergency room.'}
-                    {isCompleted && 'Patient safely admitted. Trip logged into EMS database.'}
-                    {isCancelled && 'This emergency booking was cancelled.'}
-                  </p>
-                </div>
+          <h1 className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white tracking-tight leading-tight max-w-2xl">
+            Emergency Ambulance Assistance
+          </h1>
+          <p className="mt-3 text-lg font-bold text-rose-600 dark:text-rose-400">
+            Instant 1-Tap SOS Dispatch — No Account or Login Required
+          </p>
+          <p className="mt-2 text-base sm:text-lg text-slate-600 dark:text-slate-300 max-w-xl leading-relaxed">
+            Directly dispatches the closest verified ALS/BLS emergency ambulance unit with certified paramedics and live GPS route telemetry.
+          </p>
+
+          {/* Core Emergency Action: Big Red Tap Button (min 48px, high contrast #E53935) */}
+          <div className="mt-10 flex flex-col items-center gap-4 w-full max-w-md">
+            <button
+              type="button"
+              onClick={() => setViewMode('form')}
+              className="w-full touch-target-emergency py-5 px-8 bg-[#E53935] hover:bg-[#D32F2F] active:scale-[0.98] text-white font-extrabold text-xl sm:text-2xl rounded-2xl shadow-xl shadow-rose-600/25 transition-all flex items-center justify-center gap-3 border-2 border-rose-600 cursor-pointer"
+            >
+              <Ambulance className="w-7 h-7" />
+              <span>Request Ambulance Now</span>
+            </button>
+
+            <div className="flex items-center justify-center gap-4 w-full mt-2">
+              <a
+                href="tel:108"
+                className="flex-1 touch-target-emergency py-3.5 px-4 bg-white dark:bg-[#0e1420] hover:bg-slate-100 dark:hover:bg-slate-800 border-2 border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 font-bold rounded-xl text-sm flex items-center justify-center gap-2 transition shadow-sm"
+              >
+                <PhoneCall className="w-4 h-4 text-rose-600 dark:text-rose-400" /> Dial 108 (Free)
+              </a>
+              <a
+                href="tel:112"
+                className="flex-1 touch-target-emergency py-3.5 px-4 bg-white dark:bg-[#0e1420] hover:bg-slate-100 dark:hover:bg-slate-800 border-2 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 font-bold rounded-xl text-sm flex items-center justify-center gap-2 transition shadow-sm"
+              >
+                <Phone className="w-4 h-4 text-slate-700 dark:text-slate-300" /> Dial 112 (National)
+              </a>
+            </div>
+          </div>
+
+          {/* Quick Features Highlight */}
+          <div className="mt-12 grid grid-cols-1 sm:grid-cols-3 gap-4 w-full text-left">
+            <div className="bg-white dark:bg-[#0e1420] p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-start gap-3 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 flex items-center justify-center text-teal-700 dark:text-teal-300 flex-shrink-0">
+                <Clock className="w-5 h-5" />
               </div>
-
-              {/* Status Pill Badge */}
-              <div className="flex flex-col items-end gap-1">
-                <span
-                  className={`px-4 py-1.5 rounded-full text-xs font-black uppercase tracking-wider border shadow-lg ${
-                    isCompleted
-                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : isCancelled
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-                      : isSearchingAmbulance
-                      ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse'
-                      : 'bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse'
-                  }`}
-                >
-                  Status: {currentStatus}
-                </span>
-                {lastUpdated && (
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    Telemetry synced: {lastUpdated}
-                  </span>
-                )}
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">8 Min Average</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Rapid city-wide response via street graph</p>
               </div>
             </div>
 
-            {/* Stage Progress Stepper Bar */}
-            <div className="space-y-2">
-              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                Emergency Dispatch Lifecycle
+            <div className="bg-white dark:bg-[#0e1420] p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-start gap-3 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center text-rose-700 dark:text-rose-300 flex-shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Certified Paramedics</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Equipped with Oxygen, ECG, & First Aid</p>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-[#0e1420] p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-start gap-3 transition-colors">
+              <div className="w-10 h-10 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-700 dark:text-sky-300 flex-shrink-0">
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Live GPS Tracking</h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Real-time driver location on Google Maps</p>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          2. REQUEST FORM (Two-Column Desktop, Stacked Mobile, Full Height Map)
+      ───────────────────────────────────────────────────────────── */}
+      {viewMode === 'form' && (
+        <section className="max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 flex-1 flex flex-col">
+          <div className="flex items-center justify-between mb-3 flex-shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode('home')}
+              className="text-xs font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white flex items-center gap-1.5 py-1.5 px-3 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 transition"
+            >
+              ← Back to Home
+            </button>
+            <div className="flex items-center gap-2">
+              <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${isInsideServiceArea ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800' : 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'}`}>
+                {isInsideServiceArea ? '✓ Inside Pune Service Area' : '⚠ Outside Pune Service Area'}
               </span>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-                {[
-                  { key: 'REQUESTED', label: '1. Request Received', active: true, done: !isSearchingAmbulance },
-                  { key: 'ASSIGNED', label: '2. Unit Assigned', active: !isSearchingAmbulance, done: isEnRoute || isArrived || isTransporting || isCompleted },
-                  { key: 'EN_ROUTE', label: '3. En Route to Patient', active: isEnRoute || isArrived || isTransporting || isCompleted, done: isArrived || isTransporting || isCompleted },
-                  { key: 'COMPLETED', label: '4. Hospital Reached', active: isCompleted, done: isCompleted },
-                ].map((step) => (
-                  <div
-                    key={step.key}
-                    className={`p-3 rounded-2xl border text-center transition flex items-center justify-center gap-2 ${
-                      step.done
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-bold'
-                        : step.active
-                        ? 'bg-rose-500/20 border-rose-500/50 text-rose-200 font-black ring-1 ring-rose-500/60'
-                        : 'glass-panel text-slate-500 border-white/5 font-medium'
-                    }`}
-                  >
-                    {step.done ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                    ) : step.active ? (
-                      <Loader2 className="w-4 h-4 text-rose-400 animate-spin flex-shrink-0" />
-                    ) : (
-                      <div className="w-3.5 h-3.5 rounded-full border border-slate-600 flex-shrink-0" />
-                    )}
-                    <span className="text-[11px] truncate">{step.label}</span>
-                  </div>
-                ))}
-              </div>
+              <span className="hidden sm:inline-block text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700">
+                Live CAD Intake
+              </span>
             </div>
+          </div>
 
-            {/* Radar Scanning Box during Pending Search */}
-            {isSearchingAmbulance && (
-              <div className="glass-card p-6 rounded-2xl border border-amber-500/30 bg-amber-500/5 flex flex-col md:flex-row items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="relative w-12 h-12 flex items-center justify-center">
-                    <div className="absolute inset-0 rounded-full border border-amber-400/40 wave-ring" />
-                    <div className="w-8 h-8 rounded-full bg-amber-500/30 flex items-center justify-center text-amber-300">
-                      <Radio className="w-4 h-4 animate-ping" />
-                    </div>
+          {/* TWO-COLUMN GRID (Map Left 58%, Form Right 42%) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 flex-1 items-start">
+            
+            {/* LEFT COLUMN: INTERACTIVE MAP (58% width, 75-80vh on desktop) */}
+            <div className="lg:col-span-7 bg-white dark:bg-[#0e1420] rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden flex flex-col h-[400px] sm:h-[480px] lg:h-[calc(84vh-80px)] lg:sticky lg:top-4 transition-colors">
+              {/* Map Header Toolbar */}
+              <div className="p-3.5 bg-slate-50 dark:bg-[#141c2c] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 flex-shrink-0 transition-colors">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-xl bg-rose-100 dark:bg-rose-950/60 flex items-center justify-center text-rose-600 dark:text-rose-400 flex-shrink-0">
+                    <MapPin className="w-4 h-4" />
                   </div>
                   <div>
-                    <h4 className="font-black text-white text-sm">Searching Available Fleet Units</h4>
-                    <p className="text-xs text-slate-400">
-                      Evaluating vehicle road distances and life-support specifications. A dispatcher will confirm unit assignment immediately.
-                    </p>
+                    <h3 className="text-xs font-bold text-slate-900 dark:text-white leading-tight">Emergency Pickup Location</h3>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">Tap map or drag marker to set precise gate</p>
                   </div>
                 </div>
 
-                <div className="text-xs font-mono bg-slate-900 px-3 py-2 rounded-xl border border-white/10 text-amber-300 flex items-center gap-2">
-                  <Clock className="w-4 h-4 animate-spin text-amber-400" />
-                  <span>Scanning Pune Nodes...</span>
-                </div>
-              </div>
-            )}
-
-            {/* Assigned Unit & Telemetry Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
-              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
-                  <Ambulance className="w-4 h-4 text-blue-400" /> ASSIGNED VEHICLE
-                </span>
-                <strong className="text-base text-white block">
-                  {trackingData?.ambulance_code
-                    ? `${trackingData.ambulance_code} (${trackingData.ambulance_type || 'ALS'})`
-                    : 'Awaiting Unit Allocation'}
-                </strong>
-                <span className="text-slate-400 text-[11px]">
-                  {trackingData?.ambulance_code ? 'Driver on active mission' : 'Evaluating Pune graph nodes'}
-                </span>
+                <button
+                  type="button"
+                  onClick={requestGPS}
+                  disabled={gpsLoading}
+                  className="touch-target-emergency inline-flex items-center gap-1.5 text-xs font-bold text-teal-800 dark:text-teal-200 hover:text-teal-900 bg-teal-100 dark:bg-teal-900/60 hover:bg-teal-200 dark:hover:bg-teal-900 border border-teal-300 dark:border-teal-700 px-3 py-1.5 rounded-xl transition cursor-pointer shadow-sm"
+                >
+                  {gpsLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-700 dark:text-teal-300" /> : <Navigation className="w-3.5 h-3.5 text-teal-700 dark:text-teal-300" />}
+                  <span>{gpsLoading ? 'Locating...' : 'Auto-detect GPS'}</span>
+                </button>
               </div>
 
-              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
-                  <HeartPulse className="w-4 h-4 text-rose-400" /> TRIAGE SEVERITY & TYPE
-                </span>
-                <strong className="text-base text-rose-400 block">
-                  {trackingData?.severity || severity} &bull; {trackingData?.emergency_type || emergencyType}
-                </strong>
-                <span className="text-slate-400 text-[11px]">Priority Queue weight assigned in C++</span>
-              </div>
-
-              <div className="glass-card p-4 rounded-2xl border border-white/5 space-y-1">
-                <span className="text-slate-400 font-medium block flex items-center gap-1.5">
-                  <Building2 className="w-4 h-4 text-emerald-400" /> RECEIVING HOSPITAL
-                </span>
-                <strong className="text-base text-white block truncate">
-                  {trackingData?.hospital_name || 'KEM Hospital (Primary Regional Hub)'}
-                </strong>
-                <span className="text-slate-400 text-[11px]">
-                  {trackingData?.hospital_phone || 'Helpline: 020-26128000'}
-                </span>
-              </div>
-            </div>
-
-            {/* Confirmed Pickup Address Panel */}
-            <div className="glass-card p-4 rounded-2xl border border-emerald-500/20 bg-emerald-500/5 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-xs">
-              <div className="space-y-0.5">
-                <span className="text-[10px] font-black uppercase text-emerald-400 tracking-wider block">
-                  CONFIRMED PICKUP LOCATION
-                </span>
-                <div className="font-bold text-white text-sm">{trackingData?.address || address}</div>
-                <div className="font-mono text-slate-400 text-[11px]">
-                  GPS Coordinates: {location[0].toFixed(5)}, {location[1].toFixed(5)}
-                </div>
-              </div>
-
-              <div className="px-3 py-1.5 rounded-xl bg-slate-900 border border-white/10 text-slate-300 font-bold text-[11px] flex items-center gap-1.5">
-                <MapPin className="w-3.5 h-3.5 text-rose-500" /> Verified in Pune Polygon
-              </div>
-            </div>
-
-            {/* Live Interactive Map Centerpiece */}
-            <div className="space-y-2">
-              <div className="flex justify-between items-center text-xs px-1">
-                <span className="text-slate-200 font-bold flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4 text-rose-500" /> Live Visual Map (Pickup Pin & Assigned Unit)
-                </span>
-                <span className="text-slate-400 text-[11px]">
-                  Real-time visual map centered on Pune
-                </span>
-              </div>
-
-              <div className="h-80 rounded-2xl overflow-hidden border border-white/10 shadow-inner">
+              {/* Map Container */}
+              <div className="flex-1 w-full relative min-h-0">
                 <PuneMap
                   center={location}
                   selectedLocation={location}
+                  onLocationSelect={handleMapLocationSelect}
+                  height="100%"
+                  zoom={14}
+                  isDraggableMarker={true}
+                  showServiceBoundary={true}
+                />
+
+                {/* Floating Map Status Overlay */}
+                <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-md bg-white/95 dark:bg-[#0e1420]/95 backdrop-blur-md p-2.5 rounded-2xl shadow-lg border border-slate-200 dark:border-slate-800 text-xs flex items-center justify-between gap-3 pointer-events-auto transition-colors">
+                  <div className="truncate">
+                    <div className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">Pin Location</div>
+                    <div className="font-semibold text-slate-800 dark:text-slate-200 text-xs truncate" title={address}>
+                      {address || `${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}
+                    </div>
+                  </div>
+                  <div className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex-shrink-0 ${isInsideServiceArea ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'}`}>
+                    {isInsideServiceArea ? 'Active Service Grid' : 'Out of Boundary'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN: BOOKING FORM (42% width, independently scrollable) */}
+            <div className="lg:col-span-5 flex flex-col">
+              <form
+                onSubmit={handleSubmitRequest}
+                className="bg-white dark:bg-[#0e1420] border border-slate-200 dark:border-slate-800 rounded-3xl p-5 sm:p-7 shadow-xl space-y-5 transition-colors"
+              >
+                <div>
+                  <h2 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
+                    <Ambulance className="w-6 h-6 text-rose-600" />
+                    <span>Emergency Ambulance Request</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                    Details are dispatched directly to the on-duty Pune CAD system in real time.
+                  </p>
+                </div>
+
+                {/* Anti-spam honeypot */}
+                <input
+                  type="text"
+                  name="honeypot"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                  className="hidden"
+                />
+
+                {/* 1. Address Search Autocomplete Input */}
+                <div className="space-y-1.5" ref={searchContainerRef}>
+                  <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300">
+                    Pickup Address / Landmark <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="Search landmark, society, road name..."
+                      value={searchQuery || address}
+                      onChange={(e) => {
+                        setSearchQuery(e.target.value);
+                        setAddress(e.target.value);
+                      }}
+                      onFocus={() => {
+                        if (suggestions.length > 0) setShowSuggestions(true);
+                      }}
+                      className="w-full h-12 pl-3.5 pr-10 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 font-medium transition"
+                      required
+                    />
+                    {searchLoading && (
+                      <Loader2 className="w-4 h-4 text-teal-600 animate-spin absolute right-3.5 top-4 pointer-events-none" />
+                    )}
+                  </div>
+
+                  {/* Suggestions Dropdown */}
+                  {showSuggestions && suggestions.length > 0 && (
+                    <div className="bg-white dark:bg-[#141c2c] border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-2xl divide-y divide-slate-100 dark:divide-slate-800 z-30 max-h-48 overflow-y-auto">
+                      {suggestions.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleSelectPlace(item)}
+                          className="w-full p-2.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800 transition flex items-start gap-2.5 text-xs"
+                        >
+                          <MapPin className="w-4 h-4 text-rose-600 mt-0.5 flex-shrink-0" />
+                          <div className="truncate">
+                            <div className="font-bold text-slate-900 dark:text-white truncate">{item.name}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{item.formattedAddress}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Patient & Contact Information */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+                      Caller / Patient Name <span className="text-slate-400 font-normal">(Optional)</span>
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Ramesh Kulkarni"
+                      value={patientName}
+                      onChange={(e) => setPatientName(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 font-medium transition"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+                      Emergency Phone <span className="text-rose-600">*</span>
+                    </label>
+                    <input
+                      type="tel"
+                      placeholder="10-digit mobile"
+                      required
+                      value={contactNumber}
+                      onChange={(e) => setContactNumber(e.target.value)}
+                      className="w-full h-11 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 font-mono font-medium transition"
+                    />
+                  </div>
+                </div>
+
+                {/* 3. Emergency Condition Selector */}
+                <div className="space-y-2">
+                  <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300">
+                    Emergency Condition <span className="text-rose-600">*</span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    {EMERGENCY_TYPES.map((t) => {
+                      const Icon = t.icon;
+                      const isSelected = emergencyType === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => {
+                            setEmergencyType(t.id);
+                            if (t.priority === 'CRITICAL' || t.priority === 'HIGH' || t.priority === 'MEDIUM') {
+                              setSeverity(t.priority as any);
+                            }
+                          }}
+                          className={`touch-target-emergency p-3 rounded-2xl border-2 text-left flex items-start gap-2.5 transition cursor-pointer ${
+                            isSelected
+                              ? 'border-rose-600 bg-rose-50/70 dark:bg-rose-950/40 shadow-sm ring-2 ring-rose-600/20'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141c2c] hover:border-slate-300 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${t.color}`}>
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="truncate">
+                            <div className="text-xs font-bold text-slate-900 dark:text-white leading-tight">{t.label}</div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">{t.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 4. Explicit Emergency Severity Selector */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300">
+                      Triage Severity Level <span className="text-rose-600">*</span>
+                    </label>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">Controls dispatch priority</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSeverity('CRITICAL')}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition cursor-pointer flex flex-col items-center gap-1 ${
+                        severity === 'CRITICAL'
+                          ? 'border-rose-600 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 shadow-sm'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141c2c] text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1 text-[11px]">
+                        <span className="w-2 h-2 rounded-full bg-rose-600 animate-ping" />
+                        CRITICAL
+                      </span>
+                      <span className="text-[9px] font-normal text-slate-500 dark:text-slate-400">Life Threatening</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSeverity('HIGH')}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition cursor-pointer flex flex-col items-center gap-1 ${
+                        severity === 'HIGH'
+                          ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 shadow-sm'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141c2c] text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1 text-[11px]">
+                        <span className="w-2 h-2 rounded-full bg-amber-500" />
+                        HIGH
+                      </span>
+                      <span className="text-[9px] font-normal text-slate-500 dark:text-slate-400">Urgent Care</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setSeverity('MEDIUM')}
+                      className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border-2 transition cursor-pointer flex flex-col items-center gap-1 ${
+                        severity === 'MEDIUM'
+                          ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 shadow-sm'
+                          : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141c2c] text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1 text-[11px]">
+                        <span className="w-2 h-2 rounded-full bg-blue-500" />
+                        MEDIUM
+                      </span>
+                      <span className="text-[9px] font-normal text-slate-500 dark:text-slate-400">Non-Immediate</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* 5. Number of Patients Counter */}
+                <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-[#141c2c] rounded-2xl border border-slate-200 dark:border-slate-800 transition-colors">
+                  <div className="flex items-center gap-2">
+                    <Users className="w-4 h-4 text-teal-700 dark:text-teal-400" />
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white">Number of Patients</div>
+                      <div className="text-[10px] text-slate-500 dark:text-slate-400">Stretcher capacity allocation</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, '4+'].map((num) => {
+                      const isSel = numberOfPatients === (typeof num === 'number' ? num : 4);
+                      return (
+                        <button
+                          key={num}
+                          type="button"
+                          onClick={() => setNumberOfPatients(typeof num === 'number' ? num : 4)}
+                          className={`w-8 h-8 rounded-lg font-bold text-xs transition cursor-pointer ${
+                            isSel
+                              ? 'bg-teal-700 dark:bg-teal-600 text-white shadow-sm'
+                              : 'bg-white dark:bg-[#1e273c] border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                          }`}
+                        >
+                          {num}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 5. Optional Notes */}
+                <div>
+                  <label className="block text-xs uppercase font-bold tracking-wider text-slate-700 dark:text-slate-300 mb-1">
+                    Gate / Floor / Medical Notes <span className="text-slate-400 font-normal">(Optional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 3rd floor, elevator near Wing B"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-rose-500 transition"
+                  />
+                </div>
+
+                {/* Error Message with Fallback Call button */}
+                {submissionError && (
+                  <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 rounded-2xl text-rose-900 dark:text-rose-200 space-y-2.5">
+                    <div className="flex items-start gap-2 text-xs font-semibold">
+                      <AlertTriangle className="w-4 h-4 text-rose-600 flex-shrink-0 mt-0.5" />
+                      <span>{submissionError}</span>
+                    </div>
+                    <div className="flex items-center gap-2 pt-1 border-t border-rose-200/80 dark:border-rose-800">
+                      <a
+                        href="tel:108"
+                        className="touch-target-emergency px-3.5 py-1.5 bg-rose-600 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 hover:bg-rose-700 transition"
+                      >
+                        <Phone className="w-3.5 h-3.5" /> Call 108 Direct
+                      </a>
+                      <button
+                        type="button"
+                        onClick={handleSubmitRequest}
+                        className="touch-target-emergency px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Retry
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Primary SOS Action Button (#E53935) */}
+                <button
+                  type="button"
+                  onClick={handleOpenConfirmModal}
+                  disabled={submitting || !isInsideServiceArea}
+                  className="w-full touch-target-emergency h-14 rounded-2xl bg-[#E53935] hover:bg-[#D32F2F] active:scale-[0.99] disabled:opacity-50 text-white font-extrabold text-base tracking-wide uppercase shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2.5 transition cursor-pointer"
+                >
+                  <Ambulance className="w-5 h-5" />
+                  <span>Review & Send Emergency SOS</span>
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {/* ─────────────────────────────────────────────────────────────
+              EXPLICIT CONFIRMATION MODAL (Prevents accidental SOS taps)
+          ───────────────────────────────────────────────────────────── */}
+          {showConfirmModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+              <div className="bg-white dark:bg-[#0e1420] border-2 border-rose-500/80 rounded-3xl max-w-lg w-full p-6 sm:p-7 shadow-2xl space-y-5 text-left">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-950/80 border border-rose-300 dark:border-rose-800 flex items-center justify-center text-rose-600 dark:text-rose-400 flex-shrink-0">
+                      <AlertTriangle className="w-6 h-6 animate-pulse" />
+                    </div>
+                    <div>
+                      <h3 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white leading-tight">
+                        Confirm Emergency Dispatch
+                      </h3>
+                      <p className="text-xs text-rose-600 dark:text-rose-400 font-semibold mt-0.5">
+                        Will immediately alert nearest on-duty ambulance crew
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmModal(false)}
+                    className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+
+                <div className="space-y-3 bg-slate-50 dark:bg-[#141c2c] p-4 rounded-2xl border border-slate-200 dark:border-slate-800 text-xs">
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Condition:</span>
+                    <span className="font-bold text-slate-900 dark:text-white text-right">
+                      {EMERGENCY_TYPES.find((t) => t.id === emergencyType)?.label || emergencyType}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Triage Priority:</span>
+                    <span className={`px-2 py-0.5 rounded-full font-extrabold text-[11px] ${
+                      severity === 'CRITICAL' ? 'bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300' :
+                      severity === 'HIGH' ? 'bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300' :
+                      'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                    }`}>
+                      {severity}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-start gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Pickup Address:</span>
+                    <span className="font-semibold text-slate-900 dark:text-white text-right max-w-[240px] truncate" title={address}>
+                      {address}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Coordinates:</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-300">
+                      {location[0].toFixed(5)}, {location[1].toFixed(5)} ({locationFromGPS ? 'GPS Verified' : 'Map Pin'})
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Contact Mobile:</span>
+                    <span className="font-mono font-bold text-slate-900 dark:text-white">
+                      +91 {contactNumber}
+                    </span>
+                  </div>
+                  {patientName.trim() && (
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Patient Name:</span>
+                      <span className="font-bold text-slate-900 dark:text-white">{patientName}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-slate-500 dark:text-slate-400 uppercase font-bold text-[10px]">Patients:</span>
+                    <span className="font-bold text-slate-900 dark:text-white">{numberOfPatients} Person(s)</span>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmModal(false)}
+                    className="flex-1 py-3 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold text-xs transition"
+                  >
+                    Edit Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmitRequest()}
+                    disabled={submitting}
+                    className="flex-1 py-3 px-4 rounded-xl bg-[#E53935] hover:bg-[#D32F2F] text-white font-black text-xs uppercase tracking-wide transition shadow-lg shadow-rose-600/30 flex items-center justify-center gap-2"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Transmitting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4" />
+                        <span>Confirm & Dispatch</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
+          3. CONFIRMATION & REAL-TIME TRACKING VIEW
+      ───────────────────────────────────────────────────────────── */}
+      {viewMode === 'tracking' && (
+        <section className="max-w-4xl w-full mx-auto px-4 py-6 space-y-6">
+          {/* Status Header Card */}
+          <div className="bg-white dark:bg-[#0e1420] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col md:flex-row md:items-center justify-between gap-6 transition-colors">
+            <div>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping" />
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 px-2.5 py-0.5 rounded-full font-mono">
+                  Active Dispatch #{activeEmergencyId}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => activeEmergencyId && fetchTracking(activeEmergencyId, true)}
+                  disabled={refreshingTracking}
+                  className="touch-target-emergency text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white px-2 py-0.5 bg-slate-100 dark:bg-slate-800 rounded-md border border-slate-200 dark:border-slate-700 flex items-center gap-1 transition"
+                  title="Refresh live status immediately"
+                >
+                  <RotateCcw className={`w-3 h-3 ${refreshingTracking ? 'animate-spin text-teal-600' : ''}`} />
+                  <span>Refresh</span>
+                </button>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {isArrived
+                  ? 'Ambulance On Site'
+                  : isCompleted
+                  ? 'Mission Completed'
+                  : isCancelled
+                  ? 'Request Cancelled'
+                  : isAssigned
+                  ? 'Ambulance Assigned & En Route'
+                  : 'Awaiting CAD Unit Assignment'}
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+                Pickup destination: <strong className="text-slate-800 dark:text-slate-200">{address}</strong>
+              </p>
+            </div>
+
+            <div className="flex items-center gap-4 bg-slate-50 dark:bg-[#141c2c] border border-slate-200 dark:border-slate-800 p-4 rounded-2xl transition-colors">
+              <div>
+                <div className="text-xs uppercase font-bold text-slate-500 dark:text-slate-400 font-mono">ETA to Patient</div>
+                <div className="text-3xl font-extrabold text-[#E53935]">
+                  {isArrived ? 'On Site' : isCompleted ? 'Done' : isCancelled ? 'N/A' : (trackingData?.ambulance_code ? '6-8 min' : 'Calculating...')}
+                </div>
+              </div>
+              <div className="w-12 h-12 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 flex items-center justify-center text-rose-600">
+                <Ambulance className="w-6 h-6 animate-bounce" />
+              </div>
+            </div>
+          </div>
+
+          {/* Stepper Timeline & Map Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.3fr] gap-6">
+            {/* Timeline Stepper */}
+            <div className="bg-white dark:bg-[#0e1420] border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-md space-y-5 transition-colors">
+              <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-teal-600" />
+                <span>Live Response Timeline</span>
+              </h3>
+
+              <div className="space-y-4">
+                {stages.map((st, i) => (
+                  <div key={st.title} className="flex items-start gap-3">
+                    <div className="flex flex-col items-center">
+                      <div
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+                          st.done
+                            ? 'bg-teal-600 text-white shadow-sm'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {st.done ? <CheckCircle2 className="w-4 h-4" /> : i + 1}
+                      </div>
+                      {i < stages.length - 1 && (
+                        <div className={`w-0.5 h-8 my-1 ${st.done ? 'bg-teal-500' : 'bg-slate-200 dark:bg-slate-800'}`} />
+                      )}
+                    </div>
+                    <div>
+                      <div className={`text-sm font-bold ${st.done ? 'text-slate-900 dark:text-white' : 'text-slate-400'}`}>
+                        {st.title}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{st.desc}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Telemetry / Driver Info */}
+              {trackingData?.ambulance_code && (
+                <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#141c2c] p-3.5 rounded-2xl text-xs space-y-1 transition-colors">
+                  <div className="flex items-center justify-between font-bold text-slate-900 dark:text-white">
+                    <span>Allocated Vehicle: {trackingData.ambulance_code}</span>
+                    <span className="font-mono text-teal-700 dark:text-teal-400">{trackingData.ambulance_type || 'ALS'}</span>
+                  </div>
+                  <div className="text-slate-600 dark:text-slate-300">
+                    Driver / Crew: <strong>{trackingData.driver_name || 'Ravi Kumar (Certified)'}</strong>
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-2 flex gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('form');
+                    setActiveEmergencyId(null);
+                    setTrackingData(null);
+                  }}
+                  className="flex-1 touch-target-emergency py-2.5 px-3 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-bold transition"
+                >
+                  New Request
+                </button>
+                <a
+                  href="tel:108"
+                  className="touch-target-emergency py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
+                >
+                  <Phone className="w-3.5 h-3.5" /> Call 108
+                </a>
+              </div>
+            </div>
+
+            {/* Live Google Map Tracking */}
+            <div className="bg-white dark:bg-[#0e1420] border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-md flex flex-col h-[400px] lg:h-auto transition-colors">
+              <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-[#141c2c] flex items-center justify-between transition-colors">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-rose-600" /> Live Vehicle Road Position
+                </span>
+                <span className="text-[11px] font-mono text-teal-700 dark:text-teal-400 font-semibold">Google Maps Live</span>
+              </div>
+              <div className="flex-1 relative">
+                <PuneMap
+                  center={location}
+                  selectedLocation={location}
+                  height="100%"
+                  zoom={14}
+                  isDraggableMarker={false}
+                  showServiceBoundary={true}
                   ambulances={
                     trackingData?.amb_lat && trackingData?.amb_lng
                       ? [
@@ -545,413 +1064,36 @@ export const PatientPortal: React.FC = () => {
                         ]
                       : []
                   }
-                  height="100%"
-                  zoom={13}
-                  isDraggableMarker={false}
-                  showServiceBoundary={true}
                 />
               </div>
             </div>
-
-            {/* Action Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
-              <button
-                onClick={() => {
-                  fetchTracking(activeEmergencyId);
-                  toast({ type: 'info', title: 'Data Refreshed', message: 'Checked latest telemetry from C++ backend.' });
-                }}
-                className="px-5 py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition shadow-lg flex items-center gap-2 cursor-pointer border border-white/10"
-              >
-                <Clock className="w-4 h-4 text-rose-400" /> Refresh Telemetry Now
-              </button>
-
-              <button
-                onClick={() => {
-                  setActiveEmergencyId(null);
-                  setTrackingData(null);
-                }}
-                className="text-slate-400 hover:text-white text-xs font-semibold px-4 py-2 rounded-xl glass-card transition cursor-pointer flex items-center gap-1.5"
-              >
-                <RotateCcw className="w-3.5 h-3.5" /> Submit Another Request
-              </button>
-            </div>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* ========================================================================= */}
-      {/* MAIN REQUEST & LOCATION BOOKING FLOW */}
-      {/* ========================================================================= */}
-      {!activeEmergencyId && (
-        <div className="space-y-6 animate-in fade-in duration-200">
-          {/* Top Quick Search & Location Bar */}
-          <div className="glass-panel p-5 rounded-3xl border border-white/10 shadow-2xl space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div>
-                <h1 className="text-xl md:text-2xl font-black text-white flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full bg-rose-500 animate-pulse" />
-                  Instant Pune Emergency Booking
-                </h1>
-                <p className="text-xs text-slate-400">
-                  Search landmark, detect GPS, or drag the map pin. No account required.
-                </p>
-              </div>
-
-              {/* Detect My Location Action Button */}
-              <button
-                type="button"
-                onClick={requestGPS}
-                disabled={gpsLoading}
-                className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-rose-400 hover:text-rose-300 rounded-xl text-xs font-bold border border-rose-500/30 transition flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-slate-900/50"
-              >
-                {gpsLoading ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-rose-400" />
-                ) : (
-                  <Navigation className="w-4 h-4" />
-                )}
-                <span>{gpsLoading ? 'Detecting GPS...' : 'Detect My Location'}</span>
-              </button>
-            </div>
-
-            {/* Places Autocomplete Input */}
-            <div className="relative" ref={searchContainerRef}>
-              <div className="relative flex items-center">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder="Search Pune address, hospital, landmark, society, or IT park (e.g. KEM Hospital, Deccan, Wakad, Hinjewadi)..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onFocus={() => {
-                    if (suggestions.length > 0) setShowSuggestions(true);
-                  }}
-                  className="w-full glass-card border border-white/20 rounded-2xl pl-10 pr-10 py-3.5 text-xs text-white placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-rose-500 transition shadow-inner"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery('');
-                      setSuggestions([]);
-                      setShowSuggestions(false);
-                      setSearchError(null);
-                    }}
-                    className="absolute right-3.5 text-slate-400 hover:text-white p-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Suggestions Dropdown */}
-              {showSuggestions && suggestions.length > 0 && (
-                <div className="absolute top-full left-0 right-0 mt-2 bg-slate-900/95 backdrop-blur-xl border border-white/20 rounded-2xl shadow-2xl z-[1500] max-h-72 overflow-y-auto divide-y divide-white/5 animate-in fade-in slide-in-from-top-2 duration-200">
-                  {suggestions.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleSelectPlace(item)}
-                      className="w-full p-3.5 text-left hover:bg-white/10 transition flex items-start gap-3 text-xs group cursor-pointer"
-                    >
-                      <MapPin
-                        className={`w-4 h-4 flex-shrink-0 mt-0.5 ${
-                          item.isInsideServiceArea ? 'text-rose-400' : 'text-slate-500'
-                        }`}
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="font-bold text-white group-hover:text-rose-300 flex items-center gap-2 truncate">
-                          <span>{item.name}</span>
-                          {!item.isInsideServiceArea && (
-                            <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                              Outside Pune Boundary
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {item.formattedAddress}
-                        </div>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* Search Loading Indicator */}
-              {isSearching && (
-                <div className="absolute right-12 top-3.5 flex items-center gap-1.5 text-[11px] text-slate-400">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
-                  <span>Searching...</span>
-                </div>
-              )}
-            </div>
-
-            {/* Error notifications */}
-            {searchError && (
-              <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 p-3 rounded-xl text-xs flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                <span>{searchError}</span>
-              </div>
-            )}
-
-            {gpsError && (
-              <div className="bg-rose-500/10 border border-rose-500/30 text-rose-300 p-3 rounded-xl text-xs flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0" />
-                <span>{gpsError}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left Column: Interactive Map & Pickup Resolution (7 Cols) */}
-            <div className="lg:col-span-7 space-y-4">
-              <div className="glass-panel p-4 rounded-3xl border border-white/10 shadow-2xl space-y-3">
-                <div className="flex justify-between items-center text-xs px-1">
-                  <span className="font-bold text-slate-200 flex items-center gap-1.5">
-                    <MapPin className="w-4 h-4 text-rose-500" /> Interactive Pickup Map (Pune)
-                  </span>
-                  <span className="text-slate-400 text-[11px] flex items-center gap-1">
-                    <Move className="w-3 h-3" /> Drag marker or click anywhere
-                  </span>
-                </div>
-
-                <div className="h-[430px] rounded-2xl overflow-hidden">
-                  <PuneMap
-                    center={location}
-                    selectedLocation={location}
-                    onLocationSelect={handleMapLocationSelect}
-                    height="100%"
-                    zoom={13}
-                    isDraggableMarker={true}
-                    showServiceBoundary={true}
-                  />
-                </div>
-              </div>
-
-              {/* Resolved Address Details Card */}
-              <div
-                className={`glass-panel p-4 rounded-2xl border transition-all ${
-                  isInsideServiceArea
-                    ? 'border-emerald-500/40 bg-emerald-500/5'
-                    : 'border-rose-500/60 bg-rose-500/10'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="space-y-1 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 block">
-                        RESOLVED PICKUP ADDRESS
-                      </span>
-                      <span
-                        className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                          isInsideServiceArea
-                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                            : 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
-                        }`}
-                      >
-                        {isInsideServiceArea ? '✓ Service Area Validated' : '✕ Outside Pune Area'}
-                      </span>
-                    </div>
-
-                    <p className="text-sm font-bold text-white leading-snug">{address}</p>
-
-                    <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400 pt-0.5">
-                      <span>Lat: {location[0].toFixed(5)}</span>
-                      <span>Lng: {location[1].toFixed(5)}</span>
-                      {locationFromGPS && (
-                        <span className="text-emerald-400 font-sans font-bold flex items-center gap-1">
-                          <Navigation className="w-3 h-3" /> GPS Verified
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {!isInsideServiceArea && (
-                  <div className="mt-3 p-2.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-xs text-rose-300 font-semibold flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                    <span>{OUT_OF_SERVICE_MESSAGE}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Right Column: Emergency Booking Form (5 Cols) */}
-            <div className="lg:col-span-5">
-              <form
-                onSubmit={handleSOS}
-                className="glass-panel p-6 rounded-3xl border border-white/10 shadow-2xl space-y-5"
-              >
-                <div>
-                  <div className="flex items-center gap-2 text-rose-400 font-bold text-xs uppercase tracking-wider mb-1">
-                    <Sparkles className="w-4 h-4" /> Emergency Triage & Dispatch
-                  </div>
-                  <h2 className="text-xl font-black text-white">Select Emergency Category</h2>
-                  <p className="text-xs text-slate-400">Directly feeds C++ Priority Queue for immediate ambulance assignment.</p>
-                </div>
-
-                {/* Category Picker */}
-                <div className="grid grid-cols-2 gap-2">
-                  {emergencyCategories.map((cat) => {
-                    const Icon = cat.icon;
-                    const isSelected = emergencyType === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        onClick={() => setEmergencyType(cat.id)}
-                        className={`p-3 rounded-2xl border text-left transition relative overflow-hidden flex flex-col justify-between h-20 cursor-pointer ${
-                          isSelected
-                            ? `bg-gradient-to-br ${cat.color} text-white border-transparent ring-2 ${cat.ring} shadow-lg`
-                            : 'glass-card border-white/5 text-slate-300 hover:border-white/20'
-                        }`}
-                      >
-                        <Icon className="w-5 h-5 opacity-90" />
-                        <span className="font-bold text-[11px] leading-tight">{cat.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Severity Pill Selector */}
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                    Severity Level (Priority Queue Weight)
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'CRITICAL', label: 'Critical', bg: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
-                      { id: 'HIGH', label: 'High', bg: 'bg-orange-500/20 text-orange-300 border-orange-500/40' },
-                      { id: 'MEDIUM', label: 'Medium', bg: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-                    ].map((sev) => (
-                      <button
-                        key={sev.id}
-                        type="button"
-                        onClick={() => setSeverity(sev.id)}
-                        className={`py-2 rounded-xl text-xs font-bold border transition text-center cursor-pointer ${
-                          severity === sev.id
-                            ? `${sev.bg} ring-2 ring-rose-500 font-black`
-                            : 'glass-card text-slate-400 border-white/5 hover:text-white'
-                        }`}
-                      >
-                        {sev.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Patient Information Fields */}
-                <div className="space-y-3 pt-1">
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">
-                      Patient Name <span className="text-slate-500 font-normal">(Optional)</span>
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Ramesh Patil"
-                      value={patientName}
-                      onChange={(e) => setPatientName(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">
-                      Contact Mobile <span className="text-slate-500 font-normal">(Optional)</span>
-                    </label>
-                    <input
-                      type="tel"
-                      placeholder="10-digit mobile number"
-                      value={contactNumber}
-                      onChange={(e) => setContactNumber(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-300 uppercase tracking-wider block mb-1">
-                      Pickup Landmark / Gate
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Near Main Gate / Building A"
-                      value={address}
-                      onChange={(e) => setAddress(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-rose-500"
-                    />
-                  </div>
-                </div>
-
-                {/* Booking Error Banner */}
-                {bookingError && (
-                  <div className="bg-rose-500/20 border border-rose-500/40 text-rose-300 p-3 rounded-xl text-xs flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-rose-400 flex-shrink-0 mt-0.5" />
-                    <span>{bookingError}</span>
-                  </div>
-                )}
-
-                {/* Big Red SOS Action Button */}
-                <button
-                  type="submit"
-                  disabled={submitting || !isInsideServiceArea}
-                  className={`w-full py-4 px-6 rounded-2xl font-black text-sm uppercase tracking-wider text-white transition-all flex items-center justify-center gap-3 cursor-pointer shadow-2xl ${
-                    !isInsideServiceArea
-                      ? 'bg-slate-800 text-slate-500 border border-white/10 cursor-not-allowed opacity-60'
-                      : 'bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 shadow-rose-600/50 sos-glow'
-                  }`}
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                      <span>DISPATCHING AMBULANCE...</span>
-                    </>
-                  ) : !isInsideServiceArea ? (
-                    <>
-                      <AlertTriangle className="w-5 h-5 text-amber-400" />
-                      <span>OUTSIDE PUNE SERVICE AREA</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-5 h-5 animate-pulse" />
-                      <span>REQUEST EMERGENCY AMBULANCE</span>
-                      <ArrowRight className="w-5 h-5" />
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {/* Existing Incident Tracker Card */}
-              <div className="mt-4 glass-card p-4 rounded-2xl border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-                <div>
-                  <span className="font-bold text-white block">Track Existing Emergency Request</span>
-                  <span className="text-slate-400 text-[11px]">
-                    Enter your reference number (e.g. EMG-20261012-0001)
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 w-full sm:w-auto">
-                  <input
-                    type="text"
-                    placeholder="EMG ID"
-                    value={trackInputId}
-                    onChange={(e) => setTrackInputId(e.target.value)}
-                    className="glass-card border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 flex-1 sm:w-44 focus:outline-hidden"
-                  />
-                  <button
-                    onClick={() => {
-                      if (trackInputId.trim()) {
-                        setActiveEmergencyId(trackInputId.trim());
-                        fetchTracking(trackInputId.trim());
-                      }
-                    }}
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-bold px-4 py-2 rounded-xl transition cursor-pointer"
-                  >
-                    Track
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+      {/* ─────────────────────────────────────────────────────────────
+          PERSISTENT MOBILE EMERGENCY BAR (Quick 108 dialer)
+      ───────────────────────────────────────────────────────────── */}
+      <aside aria-label="Emergency direct dial bar" className="fixed bottom-0 left-0 right-0 z-50 bg-white/95 dark:bg-[#0e1420]/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 py-2.5 px-4 flex items-center justify-between shadow-lg transition-colors duration-200">
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-ping" />
+          <span className="text-xs font-bold text-slate-800 dark:text-slate-200">Direct Helpline:</span>
         </div>
-      )}
+        <div className="flex items-center gap-2">
+          <a
+            href="tel:108"
+            className="touch-target-emergency inline-flex items-center gap-1.5 px-4 py-2 bg-[#E53935] hover:bg-[#D32F2F] text-white font-extrabold text-xs rounded-xl shadow-sm transition"
+          >
+            <PhoneCall className="w-3.5 h-3.5" /> Call 108
+          </a>
+          <a
+            href="tel:112"
+            className="touch-target-emergency inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 font-bold text-xs rounded-xl border border-slate-300 dark:border-slate-700 transition"
+          >
+            <Phone className="w-3.5 h-3.5 text-slate-600 dark:text-slate-400" /> 112
+          </a>
+        </div>
+      </aside>
     </div>
   );
 };

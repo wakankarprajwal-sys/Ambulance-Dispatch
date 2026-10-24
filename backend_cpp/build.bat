@@ -38,13 +38,14 @@ set BACKEND_SRCS=^
  "%BASE%\src\HttpServer.cpp" ^
  "%BASE%\src\Database.cpp" ^
  "%BASE%\src\AuthService.cpp" ^
- "%BASE%\src\Seeder.cpp"
+ "%BASE%\src\Seeder.cpp" ^
+ "%BASE%\src\SmsService.cpp"
 
 REM ── SQLite3 (compiled as C, not C++) ─────────────────────────
 set SQLITE_OBJ="%OUT%\sqlite3.o"
 
-REM ── Linker flags (WinSock2 + Windows Crypto for token gen) ────
-set LIBS=-lws2_32 -lcrypt32 -ladvapi32
+REM ── Linker flags (WinSock2 + Windows Crypto + WinINet for SMS) ────
+set LIBS=-lws2_32 -lcrypt32 -ladvapi32 -lwininet
 
 if "%1"=="clean" goto clean
 

@@ -3,14 +3,18 @@
 
 // ── Constructor / Destructor ──────────────────────────────────────────────────
 HttpServer::HttpServer() : listenSock(INVALID_SOCKET), running(false) {
+#ifdef _WIN32
     WSADATA wsa;
     int rc = WSAStartup(MAKEWORD(2,2), &wsa);
     if (rc != 0) throw std::runtime_error("WSAStartup failed: " + std::to_string(rc));
+#endif
 }
 
 HttpServer::~HttpServer() {
     if (listenSock != INVALID_SOCKET) closesocket(listenSock);
+#ifdef _WIN32
     WSACleanup();
+#endif
 }
 
 // ── Route registration ────────────────────────────────────────────────────────
@@ -305,7 +309,14 @@ bool HttpServer::listen(const std::string& /*host*/, int port) {
         tv.tv_sec  = 1;
         tv.tv_usec = 0;
 
-        int sel = select(0, &readSet, NULL, NULL, &tv);
+        int nfds = (int)listenSock + 1; (void)nfds;
+        int sel = select(
+#ifdef _WIN32
+            0,
+#else
+            (int)listenSock + 1,
+#endif
+            &readSet, NULL, NULL, &tv);
         if (sel == SOCKET_ERROR) {
             if (!running) break;
             continue;

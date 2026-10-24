@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from './api';
 import { PuneMap } from './PuneMap';
 import { useToast } from './ToastContext';
+import { playEmergencyAlertSound } from './soundService';
+import type { RoadRouteResult } from './routingService';
 import {
   ShieldAlert,
   PhoneCall,
@@ -16,7 +19,45 @@ import {
   Loader2,
   CheckCircle2,
   Layers,
+  ArrowUpDown,
+  Navigation,
+  AlertTriangle,
+  X,
+  History,
+  Route,
+  ShieldCheck,
+  Play,
+  Pause,
+  RotateCcw,
+  Zap,
+  Gauge,
+  PlusCircle,
+  Trash2,
 } from 'lucide-react';
+import {
+  calculateTrafficAwareRoute,
+} from './trafficRoutingService';
+import type { TrafficRouteResult } from './trafficRoutingService';
+import { fetchRoadRouteMatrix } from './routingService';
+import { formatDistance, formatEta, formatEtaCompact } from './formatters';
+import {
+  INITIAL_SIMULATED_FLEET,
+  stepAmbulanceSimulation,
+  assignAmbulanceToPatientRoute,
+} from './ambulanceSimulation';
+import type { SimulatedAmbulanceState } from './ambulanceSimulation';
+import {
+  VERIFIED_PUNE_HOSPITALS,
+  getHospitalBedSummary,
+} from './hospitalData';
+import { ThemeToggle } from './ThemeToggle';
+
+interface ActivityLogItem {
+  id: string;
+  timestamp: string;
+  type: 'SELECT' | 'ASSIGN' | 'CANCEL' | 'ROUTE';
+  message: string;
+}
 
 export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void; user: any }> = ({
   token,
@@ -29,20 +70,69 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [hospitals, setHospitals] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [analyticsData, setAnalyticsData] = useState<any | null>(null);
+
+  // Selected Emergency & Candidate state
   const [selectedEmergency, setSelectedEmergency] = useState<any | null>(null);
+  const [selectedCandidate, setSelectedCandidate] = useState<any | null>(null);
   const [recommendation, setRecommendation] = useState<any | null>(null);
   const [loadingRec, setLoadingRec] = useState(false);
-  const [incomingCall, setIncomingCall] = useState<any | null>(null);
-  const [filter, setFilter] = useState<'pending' | 'active' | 'all'>('pending');
+
+  // Real Street-Level Road Route & Traffic state
+  const [roadRoute, setRoadRoute] = useState<RoadRouteResult | null>(null);
+  const [trafficRoute, setTrafficRoute] = useState<TrafficRouteResult | null>(null);
+  const [loadingRoute, setLoadingRoute] = useState(false);
+  const [routeError, setRouteError] = useState<string | null>(null);
+
+  // Simulation Controls & Fleet State
+  const [simFleet, setSimFleet] = useState<SimulatedAmbulanceState[]>(INITIAL_SIMULATED_FLEET);
+  const [isSimRunning, setIsSimRunning] = useState<boolean>(true);
+  const [simSpeed, setSimSpeed] = useState<number>(1);
+  const [trafficSimEnabled, setTrafficSimEnabled] = useState<boolean>(true);
+  const [autoFitTrigger, setAutoFitTrigger] = useState<any>(0);
+
+  // Ambulance detail panel state (populated on map marker click)
+  const [selectedAmbulanceDetails, setSelectedAmbulanceDetails] = useState<SimulatedAmbulanceState | null>(null);
+
+  // Filters, Search & Sorting
+  const [filter, setFilter] = useState<'pending' | 'active' | 'all' | 'cancelled'>('pending');
   const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'analytics'>('dispatch');
+  const [mobileDispatchView, setMobileDispatchView] = useState<'queue' | 'map' | 'action'>('queue');
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('HSP-001');
   const [searchFilter, setSearchFilter] = useState('');
+  const [sortBy, setSortBy] = useState<'urgency' | 'waiting' | 'recent'>('urgency');
+
+  // Fleet tab search & filter
+  const [fleetSearch, setFleetSearch] = useState('');
+  const [fleetStatusFilter, setFleetStatusFilter] = useState<'ALL' | 'AVAILABLE' | 'TRANSPORTING' | 'EN_ROUTE' | 'MAINTENANCE'>('ALL');
+
+  // Confirmation modal state
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [candidateToAssign, setCandidateToAssign] = useState<any | null>(null);
+  const [isAssigning, setIsAssigning] = useState(false);
+
+  // Activity Log
+  const [activityLogs, setActivityLogs] = useState<ActivityLogItem[]>([
+    {
+      id: 'init-1',
+      timestamp: new Date().toLocaleTimeString(),
+      type: 'ROUTE',
+      message: 'Dispatcher Command Center initialized. Real road routing engine active.',
+    },
+  ]);
 
   // Cancel dialog state
   const [showCancelModal, setShowCancelModal] = useState(false);
-  const [cancelReason, setCancelReason] = useState('Patient arranged alternate transport');
+  const [cancelCategory, setCancelCategory] = useState<
+    'Duplicate request' | 'Patient no longer needs an ambulance' | 'Request created by mistake' | 'Other'
+  >('Patient no longer needs an ambulance');
+  const [cancelExplanation, setCancelExplanation] = useState('');
+  const [isCanceling, setIsCanceling] = useState(false);
 
-  // Add new dummy ambulance modal state
+  // Permanent Delete dialog state
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  // Add dummy ambulance state
   const [showAddAmbModal, setShowAddAmbModal] = useState(false);
   const [newAmbCode, setNewAmbCode] = useState('');
   const [newVehNum, setNewVehNum] = useState('');
@@ -54,7 +144,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [newStationNode, setNewStationNode] = useState('N01');
   const [creatingAmb, setCreatingAmb] = useState(false);
 
-  // Manual helpline registration state
+  // Helpline state
+  const [incomingCall, setIncomingCall] = useState<any | null>(null);
   const [showCallForm, setShowCallForm] = useState(false);
   const [callPatientName, setCallPatientName] = useState('');
   const [callContact, setCallContact] = useState('');
@@ -62,39 +153,146 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [callType, setCallType] = useState('CARDIAC');
   const [callSeverity, setCallSeverity] = useState('CRITICAL');
 
-  const refreshData = async () => {
+  // Last refresh time
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<string>('');
+  const selectedEmergencyRef = useRef<any>(null);
+  selectedEmergencyRef.current = selectedEmergency;
+
+  const logActivity = (type: ActivityLogItem['type'], message: string) => {
+    setActivityLogs((prev) => [
+      {
+        id: `act-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+        timestamp: new Date().toLocaleTimeString(),
+        type,
+        message,
+      },
+      ...prev.slice(0, 49),
+    ]);
+  };
+
+  const refreshData = async (silent = false) => {
     try {
+      const serverFilter = filter === 'cancelled' ? 'all' : filter;
       const [emg, amb, hosp, st, an] = await Promise.all([
-        api.getEmergencies(token, filter),
+        api.getEmergencies(token, serverFilter),
         api.getAmbulances(token),
         api.getHospitals(token),
         api.getStats(token),
         api.getAnalytics(token),
       ]);
-      setEmergencies(emg || []);
+
+      const rawEmergencies: any[] = emg || [];
+      const prevCount = emergencies.length;
+      if (rawEmergencies.length > prevCount && prevCount > 0) {
+        // Sound and visual chime alert for new incoming emergency in CAD
+        playEmergencyAlertSound();
+      }
+      const displayEmergencies =
+        filter === 'cancelled'
+          ? rawEmergencies.filter((e) => e.status === 'CANCELLED')
+          : rawEmergencies;
+
+      setEmergencies(displayEmergencies);
       setAmbulances(amb || []);
       setHospitals(hosp || []);
       setStats(st || null);
       setAnalyticsData(an || null);
+      setLastRefreshedAt(new Date().toLocaleTimeString());
+
+      // Preserve selection without resetting or causing layout popups
+      if (selectedEmergencyRef.current && emg) {
+        const updated = emg.find((e: any) => e.emergency_id === selectedEmergencyRef.current.emergency_id);
+        if (updated) {
+          setSelectedEmergency(updated);
+        }
+      }
     } catch (err) {
-      console.error('Error refreshing dispatcher data', err);
+      if (!silent) {
+        console.error('Error refreshing dispatcher data', err);
+      }
     }
   };
 
   useEffect(() => {
     refreshData();
-    const interval = setInterval(refreshData, 6000);
+    const interval = setInterval(() => refreshData(true), 3500);
     return () => clearInterval(interval);
   }, [filter]);
 
+  // Handle request selection: smooth switch, clear previous route, recalculate with fastest road ETA
   const handleSelectEmergency = async (emg: any) => {
+    // If clicking same emergency, do not re-trigger
+    if (selectedEmergency?.emergency_id === emg.emergency_id) return;
+
     setSelectedEmergency(emg);
+    setSelectedCandidate(null);
     setRecommendation(null);
+    setRoadRoute(null);
+    setRouteError(null);
+
+    logActivity('SELECT', `Selected incident ${emg.emergency_id} (${emg.patient_name || 'Patient'} - ${emg.address})`);
+
     if (emg.status === 'PENDING' || emg.status === 'AWAITING_DISPATCH') {
       setLoadingRec(true);
       try {
         const rec = await api.getRecommendation(token, emg.emergency_id);
+
+        if (rec && rec.candidates && rec.candidates.length > 0) {
+          // Request real road routing matrix for all eligible candidates to patient location
+          const origins = rec.candidates.map((c: any) => ({
+            id: c.ambulanceId,
+            lat: c.currentLat || 18.5308,
+            lng: c.currentLng || 73.8475,
+          }));
+
+          const roadMatrix = await fetchRoadRouteMatrix(origins, emg.latitude, emg.longitude);
+
+          if (roadMatrix && roadMatrix.size > 0) {
+            // Update candidates with genuine road routing duration and distance
+            rec.candidates.forEach((cand: any) => {
+              const roadResult = roadMatrix.get(cand.ambulanceId);
+              if (roadResult) {
+                cand.distanceKm = roadResult.distanceKm;
+                cand.etaMinutes = roadResult.durationMinutes;
+                cand.isRoadMatrix = true;
+              }
+            });
+
+            // Re-rank candidates by road travel duration (primary), then road distance (secondary)
+            rec.candidates.sort((a: any, b: any) => {
+              const diff = a.etaMinutes - b.etaMinutes;
+              if (Math.abs(diff) > 0.1) return diff;
+              return a.distanceKm - b.distanceKm;
+            });
+
+            // Pick the truly fastest ambulance by road
+            const fastest = rec.candidates[0];
+            rec.ambulanceId = fastest.ambulanceId;
+            rec.ambulanceType = fastest.type;
+            rec.driverName = fastest.driverName;
+            rec.distanceKm = fastest.distanceKm;
+            rec.etaMinutes = fastest.etaMinutes;
+            rec.routePath = fastest.routePath;
+            rec.reason = `Fastest road arrival: ${formatDistance(fastest.distanceKm)} road network (~${formatEta(fastest.etaMinutes)})`;
+
+            rec.candidates.forEach((c: any) => {
+              c.isRecommended = c.ambulanceId === fastest.ambulanceId;
+            });
+          }
+        }
+
         setRecommendation(rec);
+
+        // Calculate and render full road route geometry for the recommended fastest unit
+        if (rec?.found && rec?.ambulanceId) {
+          const ambObj = ambulances.find((a: any) => a.ambulance_id === rec.ambulanceId);
+          const origLat = ambObj?.current_lat || 18.5308;
+          const origLng = ambObj?.current_lng || 73.8475;
+          const destLat = emg.latitude;
+          const destLng = emg.longitude;
+
+          calculateRoadRoute(origLat, origLng, destLat, destLng, rec.ambulanceId);
+        }
       } catch (err) {
         console.error('Error calculating recommendation', err);
       } finally {
@@ -103,68 +301,343 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     }
   };
 
-  const handleConfirmAssignment = async () => {
-    if (!selectedEmergency || !recommendation?.ambulanceId) return;
+  // Simulation Engine Interval: moves simulated fleet along waypoints without resetting map
+  useEffect(() => {
+    if (!isSimRunning) return;
+    const simInterval = setInterval(() => {
+      setSimFleet((prev) => stepAmbulanceSimulation(prev, simSpeed));
+    }, 1500);
+    return () => clearInterval(simInterval);
+  }, [isSimRunning, simSpeed]);
+
+  // Combined fleet: server ambulances are authoritative for status and assignment!
+  // Overlay simulated coordinates and route telemetry on top of server DB status.
+  const displayAmbulances: SimulatedAmbulanceState[] = [
+    ...simFleet.map((sim) => {
+      const serverMatch = ambulances.find((a: any) => a.ambulance_id === sim.ambulance_id);
+      if (serverMatch) {
+        // If server DB marked this ambulance as ASSIGNED / BUSY, server status MUST take precedence!
+        const effectiveStatus = serverMatch.status !== 'AVAILABLE' ? serverMatch.status : sim.status;
+        return {
+          ...sim,
+          ...serverMatch,
+          current_lat: sim.current_lat,
+          current_lng: sim.current_lng,
+          status: effectiveStatus,
+        };
+      }
+      return sim;
+    }),
+    // Add any DB ambulances that don't have a simFleet counterpart (newly created units)
+    ...ambulances
+      .filter((a: any) => !simFleet.find((s) => s.ambulance_id === a.ambulance_id))
+      .map((a: any) => ({
+        ambulance_id: a.ambulance_id,
+        vehicle_number: a.vehicle_number || a.ambulance_id,
+        type: a.type || 'BLS',
+        current_lat: a.current_lat ?? 18.5308,
+        current_lng: a.current_lng ?? 73.8475,
+        status: (a.status === 'AVAILABLE' ? 'AVAILABLE' : a.status) as any,
+        driver_name: a.driver_name || 'Assigned Driver',
+        driver_id: String(a.driver_db_id || ''),
+        driver_phone: a.driver_phone || '',
+        equipment: a.equipment || 'Standard Equipment',
+        station_name: a.station_node || 'Pune Hub',
+        route_coordinates: [[a.current_lat ?? 18.5308, a.current_lng ?? 73.8475]] as [number, number][],
+        current_point_index: 0,
+        route_total_distance_km: 0,
+        distance_covered_km: 0,
+        remaining_distance_km: 0,
+        current_speed_kmh: 0,
+        eta_minutes: 0,
+        last_updated: 'DB Record',
+      })),
+  ];
+
+  // Calculate traffic-aware road route (OSRM geometry + congestion overlays)
+  const calculateRoadRoute = async (
+    origLat: number,
+    origLng: number,
+    destLat: number,
+    destLng: number,
+    unitId: string
+  ) => {
+    setLoadingRoute(true);
+    setRouteError(null);
     try {
-      await api.assignAmbulance(token, {
-        emergencyId: selectedEmergency.emergency_id,
-        ambulanceId: recommendation.ambulanceId,
-        hospitalId: selectedHospitalId || hospitals[0]?.hospital_id || 'HSP-001',
-        etaMinutes: recommendation.etaMinutes,
-        distanceKm: recommendation.distanceKm,
-        routePath: recommendation.routePath,
-      });
-      toast({
-        type: 'success',
-        title: 'Ambulance Assigned',
-        message: `Unit ${recommendation.ambulanceId} assigned to incident ${selectedEmergency.emergency_id}.`,
-      });
-      setSelectedEmergency(null);
-      setRecommendation(null);
-      refreshData();
-    } catch (err) {
-      toast({ type: 'error', title: 'Assignment Failed', message: 'Could not assign ambulance. Unit may be busy.' });
+      const trafficRes = await calculateTrafficAwareRoute(origLat, origLng, destLat, destLng, trafficSimEnabled);
+      if (trafficRes && trafficRes.primaryRoute.coordinates.length > 1) {
+        setTrafficRoute(trafficRes);
+        setRoadRoute(trafficRes.primaryRoute);
+        // Trigger auto-fit viewport ONLY on newly calculated route
+        setAutoFitTrigger(Date.now());
+        logActivity(
+          'ROUTE',
+          `Road route for ${unitId}: ${trafficRes.primaryRoute.distanceKm} km, ~${trafficRes.trafficEtaMinutes} min ETA with ${trafficRes.overallCongestion} traffic (${trafficRes.trafficDelayMinutes}m delay)`
+        );
+      } else {
+        setTrafficRoute(null);
+        setRoadRoute(null);
+        setRouteError('Road network routing unavailable; displaying topological shortest-path fallback.');
+      }
+    } catch (e) {
+      setTrafficRoute(null);
+      setRoadRoute(null);
+      setRouteError('Routing service error.');
+    } finally {
+      setLoadingRoute(false);
     }
   };
 
-  const handleAssignCandidate = async (cand: any) => {
-    if (!selectedEmergency || !cand?.ambulanceId) return;
+  // Clear selection control without modifying the actual emergency booking
+  const handleClearSelection = (e?: React.MouseEvent) => {
+    if (e) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    const clearedId = selectedEmergency?.emergency_id;
+    setSelectedEmergency(null);
+    setSelectedCandidate(null);
+    setRecommendation(null);
+    setRoadRoute(null);
+    setRouteError(null);
+    if (clearedId) {
+      logActivity('SELECT', `Cleared selection for ${clearedId} (booking retained in queue)`);
+      toast({
+        type: 'info',
+        title: 'Selection Cleared',
+        message: `Incident ${clearedId} deselected. Details panel returned to standby.`,
+      });
+    }
+  };
+
+  // Select and preview an alternative candidate ambulance
+  const handlePreviewCandidate = (cand: any) => {
+    if (!cand || cand.status === 'BUSY' || cand.status === 'ON_DUTY') return;
+    setSelectedCandidate(cand);
+    setCandidateToAssign(cand);
+    setRecommendation((prev: any) => ({
+      ...prev,
+      ambulanceId: cand.ambulanceId,
+      ambulanceType: cand.type,
+      driverName: cand.driverName,
+      distanceKm: cand.distanceKm,
+      etaMinutes: cand.etaMinutes,
+      routePath: cand.routePath,
+      reason: `Manual selection: Unit ${cand.ambulanceId} (${formatDistance(cand.distanceKm)}, ${formatEta(cand.etaMinutes)})`,
+    }));
+
+    if (selectedEmergency) {
+      calculateRoadRoute(
+        cand.currentLat || 18.5308,
+        cand.currentLng || 73.8475,
+        selectedEmergency.latitude,
+        selectedEmergency.longitude,
+        cand.ambulanceId
+      );
+    }
+  };
+
+  // Open confirmation modal for dispatch
+  const promptDispatchConfirmation = (candidate?: any) => {
+    if (candidate) {
+      handlePreviewCandidate(candidate);
+      setCandidateToAssign(candidate);
+    } else {
+      const activeCand = selectedCandidate || (recommendation?.ambulanceId ? {
+        ambulanceId: recommendation.ambulanceId,
+        type: recommendation.ambulanceType,
+        driverName: recommendation.driverName,
+        distanceKm: roadRoute?.distanceKm || recommendation.distanceKm,
+        etaMinutes: roadRoute?.durationMinutes || recommendation.etaMinutes,
+        routePath: recommendation.routePath,
+      } : null);
+      setCandidateToAssign(activeCand);
+    }
+    setShowConfirmModal(true);
+  };
+
+  // Execute assignment
+  const handleConfirmAssignment = async () => {
+    if (!selectedEmergency) return;
+    const cand = candidateToAssign || (recommendation?.ambulanceId ? {
+      ambulanceId: recommendation.ambulanceId,
+      etaMinutes: roadRoute?.durationMinutes || recommendation.etaMinutes,
+      distanceKm: roadRoute?.distanceKm || recommendation.distanceKm,
+      routePath: recommendation.routePath,
+    } : null);
+
+    if (!cand || !cand.ambulanceId) {
+      toast({
+        type: 'error',
+        title: 'No Ambulance Selected',
+        message: 'Please choose an available ambulance before confirming dispatch.',
+      });
+      return;
+    }
+
+    // Protection against assigning conflicting active requests
+    const ambUnit = ambulances.find((a: any) => a.ambulance_id === cand.ambulanceId);
+    if (ambUnit && ambUnit.status !== 'AVAILABLE') {
+      toast({
+        type: 'error',
+        title: 'Conflict Detected',
+        message: `Ambulance ${cand.ambulanceId} is currently ${ambUnit.status} and cannot take a new active assignment.`,
+      });
+      setShowConfirmModal(false);
+      return;
+    }
+
+    setIsAssigning(true);
     try {
       await api.assignAmbulance(token, {
         emergencyId: selectedEmergency.emergency_id,
         ambulanceId: cand.ambulanceId,
         hospitalId: selectedHospitalId || hospitals[0]?.hospital_id || 'HSP-001',
-        etaMinutes: cand.etaMinutes,
-        distanceKm: cand.distanceKm,
-        routePath: cand.routePath,
+        etaMinutes: roadRoute?.durationMinutes || cand.etaMinutes,
+        distanceKm: roadRoute?.distanceKm || cand.distanceKm,
+        routePath: cand.routePath || [],
       });
+
+      // Transition the dispatched ambulance to EN_ROUTE in the simulation fleet
+      const simUnit = simFleet.find((a) => a.ambulance_id === cand.ambulanceId);
+      if (simUnit && selectedEmergency.latitude && selectedEmergency.longitude) {
+        try {
+          const enRouteUnit = await assignAmbulanceToPatientRoute(
+            simUnit,
+            selectedEmergency.latitude,
+            selectedEmergency.longitude,
+            selectedEmergency.emergency_id,
+            selectedEmergency.address
+          );
+          setSimFleet((prev) => prev.map((a) => a.ambulance_id === cand.ambulanceId ? enRouteUnit : a));
+        } catch {
+          // Non-fatal: sim update failed, real assignment succeeded
+        }
+      }
+
       toast({
         type: 'success',
-        title: 'Candidate Dispatched',
-        message: `Ambulance ${cand.ambulanceId} (${cand.distanceKm} km away) assigned to incident ${selectedEmergency.emergency_id}.`,
+        title: 'Ambulance Assigned',
+        message: `Unit ${cand.ambulanceId} successfully dispatched to incident ${selectedEmergency.emergency_id}.`,
       });
+
+      logActivity('ASSIGN', `Dispatched unit ${cand.ambulanceId} to ${selectedEmergency.emergency_id} (${roadRoute?.distanceKm || cand.distanceKm} km, ${roadRoute?.durationMinutes || cand.etaMinutes} mins)`);
+
+      setShowConfirmModal(false);
+      setCandidateToAssign(null);
       setSelectedEmergency(null);
+      setSelectedCandidate(null);
       setRecommendation(null);
+      setRoadRoute(null);
       refreshData();
-    } catch (err) {
-      toast({ type: 'error', title: 'Assignment Error', message: 'Failed to assign selected ambulance candidate.' });
+    } catch (err: any) {
+      toast({
+        type: 'error',
+        title: 'Assignment Failed',
+        message: err?.message || 'Could not assign ambulance. Unit may already be assigned.',
+      });
+    } finally {
+      setIsAssigning(false);
     }
   };
 
   const handleCancelEmergency = async () => {
-    if (!selectedEmergency) return;
+    if (!selectedEmergency || isCanceling) return;
+
+    if (selectedEmergency.status === 'COMPLETED' || selectedEmergency.status === 'CANCELLED') {
+      toast({
+        type: 'info',
+        title: 'Action Unavailable',
+        message: `This incident is already ${selectedEmergency.status} and cannot be cancelled again.`,
+      });
+      setShowCancelModal(false);
+      return;
+    }
+
+    const fullReason =
+      cancelCategory === 'Other'
+        ? cancelExplanation.trim() ? `Other: ${cancelExplanation.trim()}` : 'Other'
+        : cancelExplanation.trim()
+        ? `${cancelCategory} — Note: ${cancelExplanation.trim()}`
+        : cancelCategory;
+
+    setIsCanceling(true);
     try {
-      await api.cancelEmergency(token, selectedEmergency.emergency_id, cancelReason);
+      const res = await api.cancelEmergency(token, selectedEmergency.emergency_id, fullReason);
+      if (res && res.error) {
+        throw new Error(res.error);
+      }
+
       toast({
         type: 'info',
         title: 'Request Cancelled',
-        message: `Incident ${selectedEmergency.emergency_id} has been marked as cancelled.`,
+        message: `Incident ${selectedEmergency.emergency_id} cancelled. ${
+          selectedEmergency.ambulance_code ? `Unit ${selectedEmergency.ambulance_code} released back to Available.` : ''
+        }`,
       });
+
+      logActivity('CANCEL', `Cancelled incident ${selectedEmergency.emergency_id}: ${fullReason}`);
+
       setShowCancelModal(false);
       setSelectedEmergency(null);
-      refreshData();
-    } catch (err) {
-      toast({ type: 'error', title: 'Cancellation Failed', message: 'Unable to cancel this emergency request.' });
+      setSelectedCandidate(null);
+      setCandidateToAssign(null);
+      setRecommendation(null);
+      setRoadRoute(null);
+      setRouteError(null);
+      setCancelExplanation('');
+      await refreshData();
+    } catch (err: any) {
+      toast({
+        type: 'error',
+        title: 'Cancellation Failed',
+        message: err?.message || 'Unable to cancel this emergency request. Please try again.',
+      });
+    } finally {
+      setIsCanceling(false);
+    }
+  };
+
+  const handleDeleteEmergency = async () => {
+    if (!selectedEmergency || isDeleting) return;
+    const eid = selectedEmergency.emergency_id;
+    if (!eid) {
+      toast({ type: 'error', title: 'Invalid Incident', message: 'No incident selected for deletion.' });
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      const res = await api.deleteEmergency(token, eid);
+      if (res && res.error) {
+        throw new Error(res.error);
+      }
+
+      toast({
+        type: 'success',
+        title: 'Incident Deleted',
+        message: `Incident #${eid} has been permanently deleted from SQLite database.`,
+      });
+
+      logActivity('CANCEL', `Permanently deleted incident #${eid} from database records.`);
+
+      setShowDeleteModal(false);
+      setSelectedEmergency(null);
+      setSelectedCandidate(null);
+      setCandidateToAssign(null);
+      setRecommendation(null);
+      setRoadRoute(null);
+      setRouteError(null);
+      await refreshData();
+    } catch (err: any) {
+      toast({
+        type: 'error',
+        title: 'Deletion Failed',
+        message: err?.message || 'Unable to permanently delete this emergency request.',
+      });
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -186,7 +659,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         patientName: callPatientName,
         contactNumber: callContact,
         address: callAddress,
-        latitude: 18.5018, // Pune sample coords
+        latitude: 18.5018,
         longitude: 73.8636,
         emergencyType: callType,
         severity: callSeverity,
@@ -197,6 +670,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         title: 'Helpline Call Registered',
         message: `Created emergency ${res.emergencyId} in Pune dispatch queue.`,
       });
+      logActivity('SELECT', `Registered phone helpline emergency ${res.emergencyId} (${callPatientName})`);
       setShowCallForm(false);
       setIncomingCall(null);
       setCallPatientName('');
@@ -207,125 +681,161 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     }
   };
 
-  // Filter emergencies with search input
-  const filteredEmergencies = emergencies.filter((emg) => {
-    if (!searchFilter.trim()) return true;
-    const q = searchFilter.toLowerCase();
-    return (
-      emg.emergency_id.toLowerCase().includes(q) ||
-      (emg.patient_name && emg.patient_name.toLowerCase().includes(q)) ||
-      (emg.address && emg.address.toLowerCase().includes(q)) ||
-      (emg.emergency_type && emg.emergency_type.toLowerCase().includes(q))
-    );
-  });
+  // Filter and sort emergencies
+  const filteredEmergencies = emergencies
+    .filter((emg) => {
+      if (!searchFilter.trim()) return true;
+      const q = searchFilter.toLowerCase();
+      return (
+        emg.emergency_id.toLowerCase().includes(q) ||
+        (emg.patient_name && emg.patient_name.toLowerCase().includes(q)) ||
+        (emg.address && emg.address.toLowerCase().includes(q)) ||
+        (emg.ambulance_code && emg.ambulance_code.toLowerCase().includes(q)) ||
+        (emg.emergency_type && emg.emergency_type.toLowerCase().includes(q))
+      );
+    })
+    .sort((a, b) => {
+      if (sortBy === 'urgency') {
+        const severityRank: Record<string, number> = { CRITICAL: 3, HIGH: 2, MEDIUM: 1, LOW: 0 };
+        const diff = (severityRank[b.severity] || 0) - (severityRank[a.severity] || 0);
+        if (diff !== 0) return diff;
+      }
+      if (sortBy === 'waiting') {
+        return (a.created_at || '').localeCompare(b.created_at || '');
+      }
+      // default: most recent first
+      return (b.id || 0) - (a.id || 0);
+    });
+
+  // Calculate unassigned requests count
+  const unassignedCount = emergencies.filter(
+    (e) => e.status === 'PENDING' || e.status === 'AWAITING_DISPATCH'
+  ).length;
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
-      {/* Top Navbar */}
-      <header className="glass-panel text-white px-6 py-3.5 flex justify-between items-center border-b border-white/10 sticky top-0 z-30 shadow-2xl backdrop-blur-xl">
+    <div className="min-h-screen bg-resq-950 text-resq-200 flex flex-col font-sans">
+      {/* Top Operations Header */}
+      <header className="cad-mast px-4 py-2 flex flex-wrap justify-between items-center sticky top-0 z-30 gap-2">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-rose-600 to-red-500 flex items-center justify-center shadow-lg shadow-rose-600/30">
-            <ShieldAlert className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-black text-sm tracking-wide text-white">Pune Dispatch Command Center</h1>
-              <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">
-                LIVE OPS
-              </span>
+          <div className="flex items-center gap-2">
+            <span className="w-2 h-6 bg-ops-red"></span>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="font-display font-semibold text-[15px] uppercase tracking-[0.16em] text-white">
+                  CAD PUNE CONTROL
+                </h1>
+                <span className="text-[10px] font-display tracking-widest px-1.5 py-0.5 bg-resq-800 border border-resq-700 text-resq-300">
+                  SECTOR 01
+                </span>
+                {unassignedCount > 0 ? (
+                  <span className="text-[10px] font-display tracking-widest font-semibold px-1.5 py-0.5 bg-ops-red-muted border border-ops-red-border text-red-400">
+                    {unassignedCount} UNASSIGNED
+                  </span>
+                ) : (
+                  <span className="text-[10px] font-display tracking-widest px-1.5 py-0.5 bg-ops-teal-muted border border-ops-teal-border text-ops-teal-bright">
+                    QUEUE CLEAR
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-resq-400 font-mono flex items-center gap-2">
+                <span>GRAPH: OSRM-STREET</span>
+                <span>·</span>
+                <span>DISPATCH: C++ PRIORITY_QUEUE</span>
+              </div>
             </div>
-            <span className="text-[11px] text-slate-400 font-medium">
-              Real C++ Dijkstra Routing & Priority Queue Engine
-            </span>
           </div>
         </div>
 
-        {/* View Switcher Tabs */}
-        <div className="hidden lg:flex gap-1 bg-slate-900/90 p-1.5 rounded-2xl border border-white/10 text-xs font-bold">
+        {/* View Switcher Tabs (Precision Command Segment Control) */}
+        <div className="cad-tabs flex flex-wrap text-xs">
           <button
             onClick={() => setActiveTab('dispatch')}
-            className={`px-3.5 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'dispatch' ? 'bg-rose-600 text-white shadow-md shadow-rose-600/40' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 transition cursor-pointer flex items-center gap-1.5 text-[11px] ${
+              activeTab === 'dispatch' ? 'is-active' : 'hover:text-white'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" /> Dispatch & Routing
+            <Layers className="w-3.5 h-3.5" /> DISPATCH &amp; ROUTE
           </button>
           <button
             onClick={() => setActiveTab('ambulances')}
-            className={`px-3.5 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'ambulances' ? 'bg-rose-600 text-white shadow-md shadow-rose-600/40' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 transition cursor-pointer flex items-center gap-1.5 text-[11px] ${
+              activeTab === 'ambulances' ? 'is-active' : 'hover:text-white'
             }`}
           >
-            <Truck className="w-3.5 h-3.5" /> Fleet & Maintenance ({ambulances.length})
+            <Truck className="w-3.5 h-3.5" /> FLEET ({displayAmbulances.length})
           </button>
           <button
             onClick={() => setActiveTab('hospitals')}
-            className={`px-3.5 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'hospitals' ? 'bg-rose-600 text-white shadow-md shadow-rose-600/40' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 transition cursor-pointer flex items-center gap-1.5 text-[11px] ${
+              activeTab === 'hospitals' ? 'is-active' : 'hover:text-white'
             }`}
           >
-            <Building2 className="w-3.5 h-3.5" /> Hospital Beds
+            <Building2 className="w-3.5 h-3.5" /> HOSPITALS ({VERIFIED_PUNE_HOSPITALS.length})
           </button>
           <button
             onClick={() => setActiveTab('analytics')}
-            className={`px-3.5 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 ${
-              activeTab === 'analytics' ? 'bg-rose-600 text-white shadow-md shadow-rose-600/40' : 'text-slate-400 hover:text-white'
+            className={`px-3 py-1.5 transition cursor-pointer flex items-center gap-1.5 text-[11px] ${
+              activeTab === 'analytics' ? 'is-active' : 'hover:text-white'
             }`}
           >
-            <BarChart3 className="w-3.5 h-3.5" /> Analytics & Logs
+            <BarChart3 className="w-3.5 h-3.5" /> LOGS &amp; AUDIT
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
-          <span className="text-slate-400 hidden xl:inline">
-            Dispatcher: <strong className="text-white">{user?.fullName || 'Operator'}</strong>
+        <div className="flex items-center gap-2.5 text-xs font-mono">
+          <span className="text-resq-400 hidden xl:inline text-[11px]">
+            OP: <strong className="text-resq-200">{user?.fullName || 'DISPATCH_01'}</strong>
+            {lastRefreshedAt && <span className="text-[10px] text-resq-500 ml-2">[{lastRefreshedAt}]</span>}
           </span>
 
           <button
             onClick={handleSimulateCall}
-            className="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 px-3 py-1.5 rounded-xl flex items-center gap-1.5 font-bold transition shadow-sm cursor-pointer"
+            className="ops-btn ops-btn-amber !py-1"
+            title="Simulate 112 emergency phone call intake"
           >
-            <PhoneCall className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-            <span className="hidden sm:inline">Simulate Helpline Call</span>
+            <PhoneCall className="w-3 h-3 text-amber-400 animate-pulse" />
+            <span className="hidden sm:inline">INCOMING CALL (112)</span>
           </button>
+
+          <ThemeToggle variant="pill" className="!h-7 !py-0.5 !px-2 text-[11px]" />
 
           <button
             onClick={() => {
               refreshData();
               toast({ type: 'info', title: 'Data Refreshed', message: 'Operational database records updated.' });
             }}
-            className="p-2 rounded-xl glass-card text-slate-300 hover:text-white transition border border-white/10 cursor-pointer"
-            title="Refresh"
+            className="ops-btn !p-1.5"
+            title="Manual Sync Database"
           >
-            <RefreshCw className="w-4 h-4" />
+            <RefreshCw className="w-3.5 h-3.5" />
           </button>
 
           <button
             onClick={onLogout}
-            className="p-2 rounded-xl glass-card text-slate-400 hover:text-rose-400 transition border border-white/10 cursor-pointer"
+            className="ops-btn !p-1.5 hover:!text-red-400"
             title="Sign Out"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
           </button>
         </div>
       </header>
 
       {/* Simulated Call Banner */}
       {incomingCall && showCallForm && (
-        <div className="bg-amber-500/10 border-b border-amber-500/30 text-amber-200 px-6 py-3 flex flex-col md:flex-row justify-between items-center text-xs font-medium gap-3 animate-in fade-in duration-200">
+        <div className="bg-ops-amber-muted border-b border-ops-amber-border text-amber-200 px-4 py-2 flex flex-col md:flex-row justify-between items-center text-xs font-mono gap-2 animate-in fade-in duration-150">
           <div className="flex items-center gap-2">
-            <PhoneCall className="w-4 h-4 text-amber-400 animate-bounce" />
+            <PhoneCall className="w-3.5 h-3.5 text-amber-400 animate-bounce" />
             <span>
-              <strong>Simulated Incoming Call (ID {incomingCall.callId}):</strong> Caller on helpline. Enter details to dispatch:
+              <strong>HOTLINE 112 [CALL #{incomingCall.callId}]:</strong> Active caller intake — enter details to register incident:
             </span>
           </div>
-          <form onSubmit={handleRegisterCallEmergency} className="flex flex-wrap items-center gap-2">
+          <form onSubmit={handleRegisterCallEmergency} className="flex flex-wrap items-center gap-1.5">
             <input
               type="text"
-              placeholder="Caller Name"
+              placeholder="Caller / Patient"
               value={callPatientName}
               onChange={(e) => setCallPatientName(e.target.value)}
-              className="p-1.5 rounded-lg text-xs bg-slate-900 border border-white/20 text-white"
+              className="p-1 rounded text-xs bg-resq-950 border border-resq-700 text-white font-mono"
               required
             />
             <input
@@ -333,31 +843,31 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
               placeholder="Contact No"
               value={callContact}
               onChange={(e) => setCallContact(e.target.value)}
-              className="p-1.5 rounded-lg text-xs bg-slate-900 border border-white/20 text-white w-28"
+              className="p-1 rounded text-xs bg-resq-950 border border-resq-700 text-white font-mono w-28"
             />
             <input
               type="text"
-              placeholder="Pune Address"
+              placeholder="Pune Landmark / Road"
               value={callAddress}
               onChange={(e) => setCallAddress(e.target.value)}
-              className="p-1.5 rounded-lg text-xs bg-slate-900 border border-white/20 text-white w-36"
+              className="p-1 rounded text-xs bg-resq-950 border border-resq-700 text-white font-mono w-40"
               required
             />
             <select
               value={callType}
               onChange={(e) => setCallType(e.target.value)}
-              className="p-1.5 rounded-lg text-xs bg-slate-900 border border-white/20 text-white"
+              className="p-1 rounded text-xs bg-resq-950 border border-resq-700 text-white font-mono"
             >
-              <option value="CARDIAC">Cardiac</option>
-              <option value="ACCIDENT">Accident</option>
-              <option value="BREATHING">Breathing</option>
-              <option value="PREGNANCY">Pregnancy</option>
-              <option value="OTHER">Other</option>
+              <option value="CARDIAC">CARDIAC</option>
+              <option value="ACCIDENT">ACCIDENT</option>
+              <option value="BREATHING">BREATHING</option>
+              <option value="PREGNANCY">PREGNANCY</option>
+              <option value="OTHER">OTHER</option>
             </select>
             <select
               value={callSeverity}
               onChange={(e) => setCallSeverity(e.target.value)}
-              className="p-1.5 rounded-lg text-xs bg-slate-900 border border-white/20 text-white font-bold"
+              className="p-1 rounded text-xs bg-resq-950 border border-resq-700 text-white font-mono font-bold"
             >
               <option value="CRITICAL">CRITICAL</option>
               <option value="HIGH">HIGH</option>
@@ -365,9 +875,9 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             </select>
             <button
               type="submit"
-              className="bg-amber-600 hover:bg-amber-500 text-white font-bold px-3 py-1.5 rounded-lg cursor-pointer"
+              className="bg-ops-amber hover:bg-amber-600 text-resq-950 font-bold px-2.5 py-1 rounded cursor-pointer font-mono text-[11px]"
             >
-              Register Call
+              REGISTER
             </button>
             <button
               type="button"
@@ -375,75 +885,316 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 setShowCallForm(false);
                 setIncomingCall(null);
               }}
-              className="text-slate-400 hover:text-white px-2 cursor-pointer"
+              className="text-resq-400 hover:text-white px-1.5 cursor-pointer text-xs"
             >
-              Dismiss
+              DISMISS
             </button>
           </form>
         </div>
       )}
 
-      {/* Operational Overview Stats Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 p-4 glass-panel border-b border-white/5 text-xs">
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Pending Requests</span>
-          <span className="text-xl font-black text-rose-400">{stats?.pending_requests ?? 0}</span>
-          <span className="text-[10px] text-slate-500 block">In Priority Queue</span>
+      {/* ResQGrid Telemetry Bar: Compact status indicators with monospace figures */}
+      <div className="bg-resq-900 border-b border-resq-750 px-2 sm:px-3 py-1.5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1 text-xs">
+        <div className="hud-meter border-l-ops-red">
+          <span className="hud-k">Unassigned</span>
+          <div className="flex items-baseline gap-1">
+            <span className={`hud-v ${unassignedCount > 0 ? 'text-red-400' : ''}`}>{unassignedCount}</span>
+            <span className="text-[10px] text-resq-500 font-mono">REQ</span>
+          </div>
         </div>
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Active Trips</span>
-          <span className="text-xl font-black text-blue-400">{stats?.active_requests ?? 0}</span>
-          <span className="text-[10px] text-slate-500 block">En Route / Transport</span>
+
+        <div className="hud-meter border-l-ops-blue">
+          <span className="hud-k">Active missions</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v text-blue-300">{stats?.active_requests ?? 0}</span>
+            <span className="text-[10px] text-resq-500 font-mono">EN ROUTE</span>
+          </div>
         </div>
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Available Ambulances</span>
-          <span className="text-xl font-black text-emerald-400">
-            {stats?.available_ambulances ?? 0} <span className="text-xs text-slate-400 font-normal">/ {stats?.total_ambulances ?? 0}</span>
+
+        <div className="hud-meter border-l-ops-teal">
+          <span className="hud-k">Available fleet</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v text-ops-teal-bright">
+              {simFleet.filter((a) => a.status === 'AVAILABLE').length}
+            </span>
+            <span className="text-[10px] text-resq-500 font-mono">/ {simFleet.length}</span>
+          </div>
+        </div>
+
+        <div className="hud-meter border-l-ops-cyan">
+          <span className="hud-k">Patient transit</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v text-ops-cyan">
+              {simFleet.filter((a) => a.status === 'TRANSPORTING').length}
+            </span>
+            <span className="text-[10px] text-resq-500 font-mono">{isSimRunning ? 'LIVE' : 'PAUSED'}</span>
+          </div>
+        </div>
+
+        <div className="hud-meter border-l-ops-amber">
+          <span className="hud-k">Dispatched</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v text-amber-300">
+              {simFleet.filter((a) => a.status === 'EN_ROUTE' || a.status === 'AT_SCENE').length}
+            </span>
+            <span className="text-[10px] text-resq-500 font-mono">RESPONDING</span>
+          </div>
+        </div>
+
+        <div className="hud-meter">
+          <span className="hud-k">Off duty / maint</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v">
+              {simFleet.filter((a) => a.status === 'MAINTENANCE').length}
+            </span>
+            <span className="text-[10px] text-resq-500 font-mono">STANDBY</span>
+          </div>
+        </div>
+
+        <div className="hud-meter">
+          <span className="hud-k">Completed admits</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v">{stats?.completed_trips ?? 0}</span>
+            <span className="text-[10px] text-resq-500 font-mono">CASES</span>
+          </div>
+        </div>
+
+        <div className="hud-meter border-l-ops-teal">
+          <span className="hud-k">Trauma centers</span>
+          <div className="flex items-baseline gap-1">
+            <span className="hud-v text-ops-teal-bright">{VERIFIED_PUNE_HOSPITALS.length}</span>
+            <span className="text-[10px] text-resq-500 font-mono">BEDS</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ResQGrid Simulation & Scenario Controls */}
+      <div className="bg-resq-900 border-b border-resq-750 px-4 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs font-mono">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-resq-800 border border-resq-700 text-resq-300 text-[11px]">
+            <Gauge className="w-3 h-3 text-ops-blue" />
+            <span className="font-bold">SIM ENGINE</span>
+          </div>
+          <span className="text-[10px] text-resq-400 hidden md:inline">
+            70-UNIT PUNE ROAD PATROL &bull; OSRM REAL GEOMETRY
           </span>
-          <span className="text-[10px] text-slate-500 block">Ready in Fleet</span>
         </div>
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Available Drivers</span>
-          <span className="text-xl font-black text-indigo-400">{stats?.available_drivers ?? 0}</span>
-          <span className="text-[10px] text-slate-500 block">On Active Duty</span>
-        </div>
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Completed Trips</span>
-          <span className="text-xl font-black text-slate-200">{stats?.completed_trips ?? 0}</span>
-          <span className="text-[10px] text-slate-500 block">Admitted & Logged</span>
-        </div>
-        <div className="glass-card p-3 rounded-2xl border border-white/5 space-y-0.5">
-          <span className="text-slate-400 font-medium block">Graph Topology</span>
-          <span className="text-xl font-black text-purple-400">
-            {stats?.graphNodes ?? 20} <span className="text-xs text-slate-400 font-normal">nodes</span>
-          </span>
-          <span className="text-[10px] text-slate-500 block">{stats?.graphEdges ?? 70} weighted edges</span>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          {/* Play / Pause Toggle */}
+          <button
+            onClick={() => {
+              setIsSimRunning((prev) => !prev);
+              toast({
+                type: 'info',
+                title: isSimRunning ? 'Simulation Paused' : 'Simulation Resumed',
+                message: isSimRunning
+                  ? 'Ambulance movements paused.'
+                  : 'Ambulances resuming road waypoint navigation.',
+              });
+            }}
+            className={`px-2.5 py-1 rounded font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              isSimRunning
+                ? 'bg-ops-amber-muted text-amber-300 border border-ops-amber-border hover:bg-amber-950/80'
+                : 'bg-ops-teal-muted text-ops-teal-bright border border-ops-teal-border hover:bg-teal-950/80'
+            }`}
+          >
+            {isSimRunning ? (
+              <>
+                <Pause className="w-3 h-3" /> PAUSE PATROL
+              </>
+            ) : (
+              <>
+                <Play className="w-3 h-3" /> RESUME PATROL
+              </>
+            )}
+          </button>
+
+          {/* Speed Multiplier */}
+          <div className="flex items-center bg-resq-950 border border-resq-750 rounded p-0.5 text-[11px] font-mono">
+            {[1, 2, 5].map((spd) => (
+              <button
+                key={spd}
+                onClick={() => setSimSpeed(spd)}
+                className={`px-2 py-0.5 rounded font-bold cursor-pointer transition ${
+                  simSpeed === spd
+                    ? 'bg-resq-750 text-white border border-resq-600'
+                    : 'text-resq-400 hover:text-white'
+                }`}
+              >
+                {spd}X
+              </button>
+            ))}
+          </div>
+
+          {/* Toggle Traffic Conditions */}
+          <button
+            onClick={() => {
+              setTrafficSimEnabled((prev) => {
+                const nextVal = !prev;
+                if (selectedEmergency && (selectedCandidate || recommendation)) {
+                  const ambCode = selectedCandidate?.ambulanceId || recommendation?.ambulanceId;
+                  const cand = displayAmbulances.find((a) => a.ambulance_id === ambCode);
+                  if (cand) {
+                    calculateRoadRoute(cand.current_lat, cand.current_lng, selectedEmergency.latitude, selectedEmergency.longitude, ambCode);
+                  }
+                }
+                return nextVal;
+              });
+            }}
+            className={`px-2.5 py-1 rounded font-mono text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              trafficSimEnabled
+                ? 'bg-ops-blue-muted text-blue-300 border border-ops-blue-border'
+                : 'bg-resq-950 text-resq-400 border border-resq-750 hover:text-white'
+            }`}
+            title="Toggle Pune road traffic congestion overlays"
+          >
+            <Zap className="w-3 h-3 text-amber-400" />
+            <span>TRAFFIC OVERLAYS: {trafficSimEnabled ? 'ON' : 'OFF'}</span>
+          </button>
+
+          {/* Reset Demo Simulation */}
+          <button
+            onClick={() => {
+              setSimFleet(INITIAL_SIMULATED_FLEET);
+              setIsSimRunning(true);
+              setSimSpeed(1);
+              toast({
+                type: 'info',
+                title: 'Simulation Reset',
+                message: 'All ambulance coordinates and patrol routes reset to starting stations.',
+              });
+            }}
+            className="px-2.5 py-1 rounded bg-resq-850 hover:bg-resq-800 text-resq-300 border border-resq-700 flex items-center gap-1 cursor-pointer font-mono text-[11px]"
+            title="Reset ambulance positions to starting depot"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>RESET FLEET</span>
+          </button>
+
+          {/* Quick Inject Sample Emergency */}
+          <button
+            onClick={async () => {
+              const sampleIncidents = [
+                {
+                  patientName: 'Pooja Kulkarni',
+                  contact: '9822014589',
+                  address: 'FC Road, Deccan Gymkhana, Pune',
+                  lat: 18.5186,
+                  lng: 73.8415,
+                  type: 'TRAUMA',
+                  severity: 'HIGH',
+                },
+                {
+                  patientName: 'Mahesh Deshmukh',
+                  contact: '9890123456',
+                  address: 'Kalyani Nagar Bridge, Pune',
+                  lat: 18.5482,
+                  lng: 73.9025,
+                  type: 'CARDIAC',
+                  severity: 'CRITICAL',
+                },
+                {
+                  patientName: 'Amit Shinde',
+                  contact: '9765432100',
+                  address: 'Bhumkar Chowk, Wakad, Pune',
+                  lat: 18.5986,
+                  lng: 73.7548,
+                  type: 'RESPIRATORY',
+                  severity: 'MEDIUM',
+                },
+              ];
+              const picked = sampleIncidents[Math.floor(Math.random() * sampleIncidents.length)];
+              try {
+                const res = await api.createEmergency({
+                  patient_name: picked.patientName,
+                  contact_number: picked.contact,
+                  latitude: picked.lat,
+                  longitude: picked.lng,
+                  address: picked.address,
+                  emergency_type: picked.type,
+                  severity: picked.severity,
+                  additional_info: 'Injected via ResQGrid Ops Center',
+                  source: 'DEMO_INJECT',
+                });
+                toast({
+                  type: 'success',
+                  title: 'Incident Queued',
+                  message: `New incident ${res.emergency_id || 'EMG'} in ${picked.address} added to C++ priority queue.`,
+                });
+                refreshData();
+              } catch (err) {
+                toast({ type: 'error', title: 'Injection Failed', message: 'Unable to inject demo incident.' });
+              }
+            }}
+            className="px-2.5 py-1 rounded bg-ops-red hover:bg-red-600 text-white font-mono font-bold text-[11px] flex items-center gap-1.5 cursor-pointer uppercase tracking-wider"
+          >
+            <PlusCircle className="w-3 h-3" />
+            <span>INJECT INCIDENT</span>
+          </button>
         </div>
       </div>
 
       {/* ========================================================================= */}
-      {/* TAB 1: Dispatch & Routing Workspace */}
+      {/* TAB 1: Dispatch & Routing Workspace (MOBILE ADAPTABLE 3-COLUMN WORKSPACE) */}
       {/* ========================================================================= */}
       {activeTab === 'dispatch' && (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4 p-4 items-start">
-          {/* Left: Queue & Search (4 cols) */}
-          <div className="lg:col-span-4 flex flex-col glass-panel border border-white/10 rounded-3xl shadow-xl overflow-hidden">
-            <div className="p-3.5 border-b border-white/10 space-y-2.5 bg-slate-900/60">
-              <div className="flex justify-between items-center">
-                <h2 className="font-extrabold text-sm text-white flex items-center gap-2">
-                  <span>Incident Queue</span>
-                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-mono font-bold">
-                    {filteredEmergencies.length}
-                  </span>
-                </h2>
+        <div className="flex-1 flex flex-col p-2 bg-resq-950 overflow-y-auto">
+          {/* Mobile view sub-switcher (shown on screens < xl) */}
+          <div className="xl:hidden flex items-center justify-between mb-2 bg-resq-900 p-1 border border-resq-750 font-mono text-xs">
+            <span className="text-[10px] text-resq-400 pl-1">CAD FOCUS:</span>
+            <div className="flex gap-1">
+              <button
+                onClick={() => setMobileDispatchView('queue')}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded transition ${
+                  mobileDispatchView === 'queue' ? 'bg-ops-red text-white' : 'text-resq-300 hover:text-white'
+                }`}
+              >
+                QUEUE ({filteredEmergencies.length})
+              </button>
+              <button
+                onClick={() => setMobileDispatchView('map')}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded transition ${
+                  mobileDispatchView === 'map' ? 'bg-ops-blue text-white' : 'text-resq-300 hover:text-white'
+                }`}
+              >
+                MAP
+              </button>
+              <button
+                onClick={() => setMobileDispatchView('action')}
+                className={`px-2.5 py-1 text-[11px] font-bold rounded transition ${
+                  mobileDispatchView === 'action' ? 'bg-ops-teal text-resq-950' : 'text-resq-300 hover:text-white'
+                }`}
+              >
+                {selectedEmergency ? `ACTION (${selectedEmergency.emergency_id})` : 'ACTION'}
+              </button>
+            </div>
+          </div>
 
-                <div className="flex bg-slate-950 p-1 rounded-xl border border-white/10 text-[11px] font-bold">
-                  {(['pending', 'active', 'all'] as const).map((f) => (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 items-stretch">
+            {/* COLUMN 1: INCOMING REQUESTS QUEUE */}
+            <div className={`xl:col-span-3 flex flex-col steel-frame overflow-hidden min-h-[420px] ${
+              mobileDispatchView === 'queue' ? 'flex' : 'hidden xl:flex'
+            }`}>
+              <div className="p-3 border-b border-resq-750 space-y-2 bg-resq-850">
+                <div className="flex justify-between items-center">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 bg-ops-red rounded-full" />
+                    <h2 className="font-mono font-bold text-xs uppercase tracking-wider text-white">
+                      INCIDENT QUEUE
+                    </h2>
+                    <span className="text-[10px] px-1.5 py-0.2 rounded bg-resq-950 border border-resq-700 text-resq-300 font-mono font-bold">
+                      {filteredEmergencies.length}
+                    </span>
+                  </div>
+
+                <div className="flex bg-resq-950 p-0.5 rounded border border-resq-750 text-[10px] font-mono">
+                  {(['pending', 'active', 'cancelled', 'all'] as const).map((f) => (
                     <button
                       key={f}
                       onClick={() => setFilter(f)}
-                      className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
-                        filter === f ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-white'
+                      className={`px-2 py-0.5 uppercase transition cursor-pointer ${
+                        filter === f ? 'bg-resq-750 text-white font-bold' : 'text-resq-400 hover:text-white'
                       }`}
                     >
                       {f}
@@ -452,262 +1203,722 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 </div>
               </div>
 
-              {/* Filter search bar */}
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder="Filter by ID, patient, address..."
-                  value={searchFilter}
-                  onChange={(e) => setSearchFilter(e.target.value)}
-                  className="w-full glass-card border border-white/10 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-hidden"
-                />
+              {/* Filter search bar & sorting */}
+              <div className="space-y-1.5 font-mono">
+                <div className="relative">
+                  <Search className="w-3 h-3 text-resq-400 absolute left-2.5 top-2 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="FILTER: ID, NAME, ROAD..."
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    className="w-full bg-resq-950 border border-resq-700 rounded pl-7 pr-3 py-1 text-xs text-white placeholder-resq-500 font-mono focus:outline-none focus:border-resq-600"
+                  />
+                  {searchFilter && (
+                    <button
+                      onClick={() => setSearchFilter('')}
+                      className="absolute right-2 top-1.5 text-resq-400 hover:text-white text-xs cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-resq-400 flex items-center gap-1">
+                    <ArrowUpDown className="w-2.5 h-2.5 text-resq-500" /> ORDER:
+                  </span>
+                  <div className="flex gap-1">
+                    {[
+                      { id: 'urgency', label: 'PRIORITY' },
+                      { id: 'waiting', label: 'WAIT' },
+                      { id: 'recent', label: 'RECENT' },
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        onClick={() => setSortBy(s.id as any)}
+                        className={`px-1.5 py-0.5 rounded font-bold transition cursor-pointer ${
+                          sortBy === s.id ? 'bg-resq-750 text-white' : 'text-resq-400 hover:text-white'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-white/5 max-h-[620px]">
+            {/* Scrollable Requests List */}
+            <div className="flex-1 overflow-y-auto divide-y divide-resq-750 max-h-[calc(100vh-270px)] font-sans">
               {filteredEmergencies.length === 0 ? (
-                <div className="p-8 text-center text-slate-500 text-xs space-y-2">
-                  <CheckCircle2 className="w-8 h-8 text-slate-600 mx-auto" />
-                  <p className="font-medium text-slate-400">No matching requests in this queue</p>
-                  <span className="text-[11px] block">Incoming requests will appear here in real-time.</span>
+                <div className="p-8 text-center text-resq-400 text-xs space-y-2 font-mono">
+                  <CheckCircle2 className="w-6 h-6 text-resq-600 mx-auto" />
+                  <p className="font-semibold text-resq-300">QUEUE EMPTY</p>
+                  <span className="text-[10px] block text-resq-500">Incoming calls &amp; SOS bookings appear here immediately.</span>
                 </div>
               ) : (
-                filteredEmergencies.map((emg) => (
-                  <div
-                    key={emg.emergency_id}
-                    onClick={() => handleSelectEmergency(emg)}
-                    className={`p-3.5 cursor-pointer hover:bg-white/5 transition text-xs space-y-1.5 ${
-                      selectedEmergency?.emergency_id === emg.emergency_id
-                        ? 'bg-rose-500/10 border-l-4 border-rose-500'
-                        : ''
-                    }`}
-                  >
-                    <div className="flex justify-between items-center">
-                      <span className="font-extrabold text-white">{emg.emergency_id}</span>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
-                          emg.severity === 'CRITICAL'
-                            ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                            : emg.severity === 'HIGH'
-                            ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
-                            : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                        }`}
-                      >
-                        {emg.severity}
-                      </span>
-                    </div>
+                filteredEmergencies.map((emg) => {
+                  const isSelected = selectedEmergency?.emergency_id === emg.emergency_id;
+                  const isPending = emg.status === 'PENDING' || emg.status === 'AWAITING_DISPATCH';
+                  return (
+                    <div
+                      key={emg.emergency_id}
+                      onClick={() => handleSelectEmergency(emg)}
+                      className={`p-2.5 cursor-pointer hover:bg-resq-850 transition text-xs space-y-1 ${
+                        isSelected
+                          ? 'bg-resq-850 border-l-2 border-ops-red'
+                          : ''
+                      }`}
+                    >
+                      <div className="flex justify-between items-center">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-bold text-white tracking-tight">{emg.emergency_id}</span>
+                          {isPending && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-ops-amber animate-ping" title="Awaiting Unit Assignment" />
+                          )}
+                        </div>
+                        <span
+                          className={`px-1.5 py-0.2 rounded text-[10px] font-mono font-bold uppercase ${
+                            emg.severity === 'CRITICAL'
+                              ? 'bg-ops-red-muted text-red-300 border border-ops-red-border'
+                              : emg.severity === 'HIGH'
+                              ? 'bg-amber-950/60 text-amber-300 border border-amber-700/60'
+                              : 'bg-resq-800 text-resq-300 border border-resq-700'
+                          }`}
+                        >
+                          {emg.severity}
+                        </span>
+                      </div>
 
-                    <div className="text-slate-300 font-semibold flex items-center justify-between">
-                      <span>{emg.patient_name || 'Emergency Patient'}</span>
-                      <span className="text-[11px] text-slate-400 font-normal">{emg.emergency_type}</span>
-                    </div>
+                      <div className="text-resq-200 font-medium flex items-center justify-between text-xs">
+                        <span className="truncate max-w-[150px]">{emg.patient_name || 'Emergency Patient'}</span>
+                        <span className="text-[10px] font-mono text-resq-400">{emg.emergency_type}</span>
+                      </div>
 
-                    <div className="text-slate-400 text-[11px] flex justify-between items-center pt-0.5">
-                      <span className="truncate max-w-[200px]">{emg.address || 'Pune Area'}</span>
-                      <span
-                        className={`uppercase font-bold text-[10px] px-1.5 py-0.2 rounded ${
-                          emg.status === 'PENDING'
-                            ? 'text-amber-400'
-                            : emg.status === 'ASSIGNED'
-                            ? 'text-blue-400'
-                            : emg.status === 'COMPLETED'
-                            ? 'text-emerald-400'
-                            : 'text-slate-400'
-                        }`}
-                      >
-                        {emg.status}
-                      </span>
+                      <div className="text-resq-400 text-[11px] flex justify-between items-center pt-0.5 font-mono">
+                        <span className="truncate max-w-[160px] text-[10px]" title={emg.address}>{emg.address || 'Pune Area'}</span>
+                        <span
+                          className={`uppercase font-bold text-[9px] px-1.5 py-0.2 rounded border ${
+                            isPending
+                              ? 'text-amber-300 bg-ops-amber-muted border-ops-amber-border'
+                              : emg.status === 'ASSIGNED'
+                              ? 'text-blue-300 bg-ops-blue-muted border-ops-blue-border'
+                              : emg.status === 'COMPLETED'
+                              ? 'text-ops-teal-bright bg-ops-teal-muted border-ops-teal-border'
+                              : 'text-resq-400 bg-resq-950 border-resq-750'
+                          }`}
+                        >
+                          {emg.status}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </div>
 
-          {/* Right: Map & Dispatch Workspace (8 cols) */}
-          <div className="lg:col-span-8 space-y-4 flex flex-col">
-            <div className="flex-1 min-h-[400px]">
-              <PuneMap
-                height="420px"
-                ambulances={ambulances}
-                hospitals={hospitals}
-                emergencies={emergencies}
-                routePath={recommendation?.routePath || []}
-                selectedLocation={selectedEmergency ? [selectedEmergency.latitude, selectedEmergency.longitude] : null}
-                showServiceBoundary={true}
-              />
+          {/* COLUMN 2: PERSISTENT OPERATIONAL MAP */}
+          <div className={`xl:col-span-6 flex flex-col steel-frame p-2.5 min-h-[420px] ${
+            mobileDispatchView === 'map' ? 'flex' : 'hidden xl:flex'
+          }`}>
+            <div className="flex justify-between items-center px-1 pb-2 border-b border-resq-750 font-mono text-xs">
+              <div className="flex items-center gap-2">
+                <Navigation className="w-3.5 h-3.5 text-ops-blue" />
+                <span className="font-bold text-white text-[11px] uppercase tracking-wider">
+                  PUNE METROPOLITAN SECTOR MAP
+                </span>
+                <span className="text-[10px] text-resq-400">
+                  [{displayAmbulances.length} UNITS &bull; {VERIFIED_PUNE_HOSPITALS.length} HOSPITALS]
+                </span>
+              </div>
+
+              {selectedEmergency && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] font-bold text-red-400 bg-ops-red-muted px-1.5 py-0.5 rounded border border-ops-red-border">
+                    LOCK: {selectedEmergency.emergency_id}
+                  </span>
+                  <button
+                    onClick={handleClearSelection}
+                    className="text-[10px] text-resq-400 hover:text-white bg-resq-850 px-1.5 py-0.5 rounded border border-resq-700 cursor-pointer"
+                  >
+                    CLEAR
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Recommendation & Assignment Panel */}
-            {selectedEmergency && (
-              <div className="glass-panel border-2 border-rose-500/40 rounded-3xl p-5 shadow-2xl space-y-4 animate-in fade-in duration-200">
-                <div className="flex justify-between items-start border-b border-white/10 pb-3">
+            {/* Permanent Designated Map Container (Never unmounts or expands unexpectedly) */}
+            <div className="flex-1 h-[400px] xl:h-[620px] overflow-hidden mt-2 relative border border-resq-800">
+              <PuneMap
+                height="100%"
+                ambulances={displayAmbulances}
+                hospitals={VERIFIED_PUNE_HOSPITALS}
+                emergencies={emergencies}
+                routePath={recommendation?.routePath || []}
+                roadGeometry={roadRoute?.coordinates || []}
+                trafficSegments={trafficRoute?.segments || []}
+                selectedLocation={selectedEmergency ? [selectedEmergency.latitude, selectedEmergency.longitude] : null}
+                selectedAmbulanceId={selectedCandidate?.ambulanceId || recommendation?.ambulanceId || null}
+                showServiceBoundary={true}
+                autoFitRouteTrigger={autoFitTrigger}
+                onAmbulanceSelect={(amb: any) => setSelectedAmbulanceDetails(amb as SimulatedAmbulanceState)}
+                activeTransportRoutes={[]}
+              />
+            </div>
+          </div>
+
+          {/* COLUMN 3: SELECTED REQUEST DETAILS & DISPATCH DECISION PANEL */}
+          <div className={`xl:col-span-3 flex flex-col steel-frame p-3 min-h-[420px] overflow-y-auto ${
+            mobileDispatchView === 'action' ? 'flex' : 'hidden xl:flex'
+          }`}>
+            {selectedEmergency ? (
+              <div className="space-y-3 font-sans">
+                {/* Header with Clear Selection control */}
+                <div className="flex justify-between items-start border-b border-resq-750 pb-2.5 font-mono">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-black uppercase text-rose-400 tracking-wider">
-                        INCIDENT SELECTED
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-ops-red" />
+                      <span className="text-[10px] font-bold uppercase text-red-400 tracking-wider">
+                        INCIDENT ACTIVE
                       </span>
-                      <h3 className="font-black text-lg text-white">
-                        {selectedEmergency.emergency_id}
-                      </h3>
                     </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Patient: <strong className="text-slate-200">{selectedEmergency.patient_name || 'Patient'}</strong> &bull; Location: {selectedEmergency.address}
+                    <h3 className="font-bold text-sm text-white tracking-tight">
+                      {selectedEmergency.emergency_id}
+                    </h3>
+                    <p className="text-xs text-resq-200 mt-0.5 font-sans">
+                      <strong className="text-white">{selectedEmergency.patient_name || 'Emergency Patient'}</strong> &bull; {selectedEmergency.contact_number || '112'}
                     </p>
+                    <span className="text-[11px] text-resq-400 block truncate font-sans" title={selectedEmergency.address}>
+                      {selectedEmergency.address}
+                    </span>
+                    <span className="text-[10px] text-resq-500 font-mono">
+                      GEO: {selectedEmergency.latitude.toFixed(5)}, {selectedEmergency.longitude.toFixed(5)}
+                    </span>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex items-center gap-1 flex-wrap justify-end font-mono">
                     <button
-                      onClick={() => setShowCancelModal(true)}
-                      className="text-rose-400 hover:text-rose-300 text-xs font-bold flex items-center gap-1.5 px-3 py-1.5 rounded-xl glass-card transition cursor-pointer"
+                      onClick={handleClearSelection}
+                      className="bg-resq-850 hover:bg-resq-800 text-resq-300 hover:text-white text-[10px] font-bold px-2 py-1 rounded border border-resq-700 transition flex items-center gap-1 cursor-pointer"
+                      title="Clear selection from details panel"
                     >
-                      <XCircle className="w-3.5 h-3.5" /> Cancel Request
+                      <X className="w-3 h-3" /> CLEAR
                     </button>
                     <button
-                      onClick={() => setSelectedEmergency(null)}
-                      className="text-slate-400 hover:text-white text-xs px-2.5 py-1.5 transition cursor-pointer"
+                      onClick={() => setShowCancelModal(true)}
+                      disabled={selectedEmergency.status === 'COMPLETED' || selectedEmergency.status === 'CANCELLED'}
+                      className={`text-[10px] font-bold px-2 py-1 rounded border transition flex items-center gap-1 ${
+                        selectedEmergency.status === 'COMPLETED' || selectedEmergency.status === 'CANCELLED'
+                          ? 'opacity-40 bg-resq-950 border-resq-800 text-resq-500 cursor-not-allowed'
+                          : 'bg-ops-amber-muted hover:bg-amber-950/80 text-amber-300 border-ops-amber-border cursor-pointer'
+                      }`}
+                      title={
+                        selectedEmergency.status === 'COMPLETED' || selectedEmergency.status === 'CANCELLED'
+                          ? `Request already ${selectedEmergency.status}`
+                          : 'Cancel this emergency request'
+                      }
                     >
-                      Close
+                      <XCircle className="w-3 h-3 text-amber-400" /> CANCEL
+                    </button>
+                    <button
+                      onClick={() => setShowDeleteModal(true)}
+                      className="bg-ops-red-muted hover:bg-red-950/80 text-red-300 hover:text-red-200 text-[10px] font-bold px-2 py-1 rounded border border-ops-red-border transition flex items-center gap-1 cursor-pointer"
+                      title="Permanently delete incident from database"
+                    >
+                      <Trash2 className="w-3 h-3 text-red-400" /> DELETE
                     </button>
                   </div>
                 </div>
 
+                {/* Route Engine Telemetry Banner (Real Road Network + Live Traffic) */}
+                <div className="bg-resq-850 p-2.5 rounded border border-resq-700 space-y-1.5 text-xs font-mono">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-bold uppercase text-ops-blue tracking-wider flex items-center gap-1.5">
+                      <Route className="w-3 h-3 text-ops-blue" />
+                      OSRM ROAD GRAPH &bull; LIVE TRAFFIC
+                    </span>
+                    {loadingRoute && (
+                      <span className="flex items-center gap-1 text-[10px] text-blue-300">
+                        <Loader2 className="w-3 h-3 animate-spin" /> SOLVING...
+                      </span>
+                    )}
+                  </div>
+
+                  {trafficRoute ? (
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-3 gap-1.5 text-xs pt-0.5">
+                        <div className="bg-resq-900 p-1.5 rounded border border-resq-750">
+                          <span className="text-resq-400 block text-[9px] uppercase">ROAD DIST</span>
+                          <strong className="text-white text-xs">{formatDistance(trafficRoute.primaryRoute.distanceKm)}</strong>
+                        </div>
+                        <div className="bg-resq-900 p-1.5 rounded border border-resq-750">
+                          <span className="text-resq-400 block text-[9px] uppercase">TRAFFIC ETA</span>
+                          <strong className="text-ops-teal-bright text-xs">{formatEta(trafficRoute.trafficEtaMinutes)}</strong>
+                          <span className="text-[8px] text-resq-500 block">
+                            (+{trafficRoute.trafficDelayMinutes}m DELAY)
+                          </span>
+                        </div>
+                        <div className="bg-resq-900 p-1.5 rounded border border-resq-750">
+                          <span className="text-resq-400 block text-[9px] uppercase">TRAFFIC LEVEL</span>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase inline-block mt-0.5 ${
+                              trafficRoute.overallCongestion === 'LOW'
+                                ? 'bg-ops-teal-muted text-ops-teal-bright border border-ops-teal-border'
+                                : trafficRoute.overallCongestion === 'MODERATE'
+                                ? 'bg-ops-amber-muted text-amber-300 border border-ops-amber-border'
+                                : 'bg-ops-red-muted text-red-300 border border-ops-red-border animate-pulse'
+                            }`}
+                          >
+                            {trafficRoute.overallCongestion}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Route Alternative: Fastest vs Nearest Comparison */}
+                      {trafficRoute.alternativeRoute && (
+                        <div className="bg-resq-900 p-2 rounded border border-resq-750 text-[10px] space-y-0.5 font-mono">
+                          <div className="flex justify-between items-center">
+                            <span className="font-bold text-resq-300 flex items-center gap-1">
+                              <Zap className="w-2.5 h-2.5 text-amber-400" />
+                              BYPASS ALTERNATIVE:
+                            </span>
+                            {trafficRoute.alternativeRoute.isFastest && (
+                              <span className="text-[8px] bg-ops-teal-muted text-ops-teal-bright border border-ops-teal-border px-1 py-0.2 rounded font-bold uppercase">
+                                FASTEST LINK
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex justify-between text-resq-400 text-[10px]">
+                            <span className="truncate max-w-[180px]">{trafficRoute.alternativeRoute.summary}</span>
+                            <span className="text-resq-200 font-bold">
+                              {formatDistance(trafficRoute.alternativeRoute.distanceKm)} &bull; {formatEta(trafficRoute.alternativeRoute.etaMinutes)}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex justify-between items-center text-[9px] text-resq-500 pt-0.5 border-t border-resq-750 font-mono">
+                        <span>SYNC: {trafficRoute.lastUpdated}</span>
+                        <span>{trafficRoute.sourceNotice}</span>
+                      </div>
+                    </div>
+                  ) : roadRoute ? (
+                    <div className="grid grid-cols-2 gap-1.5 text-xs pt-0.5">
+                      <div className="bg-resq-900 p-1.5 rounded border border-resq-750">
+                        <span className="text-resq-400 block text-[9px] uppercase">ROAD DIST</span>
+                        <strong className="text-white text-xs">{formatDistance(roadRoute.distanceKm)}</strong>
+                      </div>
+                      <div className="bg-resq-900 p-1.5 rounded border border-resq-750">
+                        <span className="text-resq-400 block text-[9px] uppercase">EST TIME</span>
+                        <strong className="text-blue-400 text-xs">{formatEta(roadRoute.durationMinutes)}</strong>
+                      </div>
+                    </div>
+                  ) : routeError ? (
+                    <div className="text-[10px] text-amber-300 bg-ops-amber-muted p-1.5 rounded border border-ops-amber-border">
+                      {routeError}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-resq-400">
+                      Select an ambulance below to calculate real driving turn-by-turn road geometry.
+                    </div>
+                  )}
+                </div>
+
+                {/* Dispatcher Recommendation Panel */}
                 {loadingRec ? (
-                  <div className="text-xs text-slate-300 py-6 flex items-center justify-center gap-2.5">
-                    <Loader2 className="w-5 h-5 animate-spin text-rose-500" />
-                    <span>Executing C++ Dijkstra Shortest-Path & Priority Queue algorithm...</span>
+                  <div className="text-xs text-resq-300 py-4 flex items-center justify-center gap-2 font-mono">
+                    <Loader2 className="w-4 h-4 animate-spin text-ops-red" />
+                    <span>Analyzing road network &amp; identifying fastest ambulance...</span>
                   </div>
                 ) : recommendation?.found ? (
-                  <div className="space-y-4">
-                    {/* Primary Candidate Card */}
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 p-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-xs">
-                      <div>
-                        <span className="text-slate-400 block text-[10px] font-bold uppercase">Recommended Unit</span>
-                        <strong className="text-rose-300 text-base font-black">
-                          {recommendation.ambulanceId} ({recommendation.ambulanceType})
-                        </strong>
+                  <div className="space-y-3 font-sans">
+                    {/* Recommended Ambulance — Fastest ETA Card */}
+                    <div className="p-3 rounded-xl border-2 border-emerald-500/70 bg-emerald-950/25 text-xs space-y-2 font-mono shadow-lg">
+                      <div className="flex justify-between items-center">
+                        <div className="flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                          <span className="text-emerald-400 font-bold text-[10px] uppercase tracking-wider">
+                            Recommended ambulance — Fastest ETA
+                          </span>
+                        </div>
+                        <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-bold px-2 py-0.5 rounded border border-emerald-500/40">
+                          RECOMMENDED
+                        </span>
                       </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px] font-bold uppercase">On-Duty Driver</span>
-                        <strong className="text-white text-sm">{recommendation.driverName || 'Available'}</strong>
+
+                      <div className="flex justify-between items-start gap-3 pt-0.5">
+                        <div className="space-y-1">
+                          <div className="flex items-baseline gap-2">
+                            <strong className="text-white text-base font-extrabold tracking-wide">
+                              {recommendation.ambulanceId}
+                            </strong>
+                            <span className="text-resq-400 text-[10px]">
+                              ({recommendation.ambulanceType || 'ALS'})
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-resq-300 font-sans">
+                            Driver: <strong className="text-white">{recommendation.driverName || 'Standby Driver'}</strong>
+                          </div>
+                          <div className="text-[10px] text-emerald-300 font-sans">
+                            {recommendation.reason || 'Fastest estimated road arrival to patient'}
+                          </div>
+                        </div>
+
+                        <div className="text-right space-y-0.5 flex-shrink-0">
+                          <div className="text-xs text-resq-300">
+                            Distance: <strong className="text-emerald-400">{formatDistance(recommendation.distanceKm)}</strong>
+                          </div>
+                          <div className="text-xs text-resq-300">
+                            Estimated arrival: <strong className="text-white text-sm">{formatEta(recommendation.etaMinutes)}</strong>
+                          </div>
+                          <div className="text-[9px] text-emerald-400 font-semibold uppercase">
+                            Status: Available
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px] font-bold uppercase">Estimated ETA</span>
-                        <strong className="text-rose-400 text-base font-black">{recommendation.etaMinutes} mins</strong>
-                      </div>
-                      <div>
-                        <span className="text-slate-400 block text-[10px] font-bold uppercase">Road Distance</span>
-                        <strong className="text-white text-base font-black">{recommendation.distanceKm} km</strong>
+
+                      <div className="pt-1.5 flex items-center justify-between border-t border-emerald-900/60">
+                        <span className="text-[10px] text-resq-400 font-sans">
+                          {selectedCandidate?.ambulanceId === recommendation.ambulanceId ? '✓ Previewing on map' : 'Automatic fastest unit'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const recCand = recommendation.candidates?.find((c: any) => c.ambulanceId === recommendation.ambulanceId);
+                              if (recCand) handlePreviewCandidate(recCand);
+                            }}
+                            className="bg-resq-800 hover:bg-resq-700 text-white text-[10px] font-bold px-2.5 py-1 rounded cursor-pointer transition uppercase"
+                          >
+                            Preview Route
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const recCand = recommendation.candidates?.find((c: any) => c.ambulanceId === recommendation.ambulanceId);
+                              promptDispatchConfirmation(recCand);
+                            }}
+                            className="bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold px-3 py-1 rounded cursor-pointer transition uppercase shadow-sm"
+                          >
+                            Select Ambulance
+                          </button>
+                        </div>
                       </div>
                     </div>
 
-                    <p className="text-xs text-slate-300 italic">
-                      Graph Routing Result: {recommendation.reason}
-                    </p>
+                    {/* Eligible Candidate Ambulances List Ranked by ETA */}
+                    {recommendation?.candidates && recommendation.candidates.length > 0 ? (
+                      <div className="space-y-1.5 pt-0.5">
+                        <div className="flex justify-between items-center font-mono">
+                          <span className="font-bold text-white text-[11px] uppercase">
+                            OTHER AVAILABLE AMBULANCES ({recommendation.candidates.length}):
+                          </span>
+                          <span className="text-[9px] text-resq-400">
+                            RANKED BY ROAD ETA
+                          </span>
+                        </div>
 
-                    {/* Dijkstra Candidates Ranked by Road Distance */}
-                    {recommendation?.candidates && recommendation.candidates.length > 0 && (
-                      <div className="space-y-2.5 pt-2 border-t border-white/10">
-                        <span className="font-extrabold text-white text-xs block">
-                          All Available Ambulances Ranked by Dijkstra Road Distance:
-                        </span>
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                          {recommendation.candidates.map((cand: any) => (
-                            <div
-                              key={cand.ambulanceId}
-                              className={`p-3 rounded-2xl border text-xs flex justify-between items-center transition ${
-                                recommendation.ambulanceId === cand.ambulanceId
-                                  ? 'bg-rose-500/20 border-rose-500 ring-1 ring-rose-500'
-                                  : 'glass-card border-white/10 hover:border-white/20'
-                              }`}
-                            >
-                              <div className="space-y-0.5">
-                                <div className="flex items-center gap-1.5">
-                                  <strong className="text-white font-extrabold">{cand.ambulanceId}</strong>
-                                  <span className="bg-slate-800 text-slate-300 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                                    {cand.type}
-                                  </span>
-                                  {cand.isRecommended && (
-                                    <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-bold px-1.5 py-0.2 rounded border border-emerald-500/30">
-                                      Optimal Unit
-                                    </span>
-                                  )}
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto pr-0.5 font-mono">
+                          {recommendation.candidates.map((cand: any, idx: number) => {
+                            const isSelected =
+                              (selectedCandidate && selectedCandidate.ambulanceId === cand.ambulanceId) ||
+                              (!selectedCandidate && recommendation.ambulanceId === cand.ambulanceId);
+                            const isRecommended = cand.ambulanceId === recommendation.ambulanceId;
+
+                            // Find ambulance object for live station/location info
+                            const ambUnit = ambulances.find((a: any) => a.ambulance_id === cand.ambulanceId);
+                            const locationLabel = ambUnit?.station_name || ambUnit?.station_node || 'Pune Hub';
+
+                            return (
+                              <div
+                                key={cand.ambulanceId}
+                                onClick={() => handlePreviewCandidate(cand)}
+                                className={`p-2 rounded-lg border text-xs transition cursor-pointer relative ${
+                                  isSelected
+                                    ? 'bg-resq-850 border-ops-teal-bright ring-1 ring-ops-teal-bright'
+                                    : 'bg-resq-850 border-resq-750 hover:border-resq-600'
+                                }`}
+                              >
+                                <div className="flex justify-between items-start gap-2">
+                                  <div className="space-y-0.5 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="text-[9px] text-resq-500 font-bold">#{idx + 1}</span>
+                                      <strong className={`font-bold ${isSelected ? 'text-ops-teal-bright text-xs' : 'text-white'}`}>
+                                        {cand.ambulanceId}
+                                      </strong>
+                                      <span className="bg-resq-950 text-resq-300 text-[9px] font-bold px-1.5 py-0.2 rounded border border-resq-750">
+                                        {cand.type}
+                                      </span>
+                                      {isRecommended && (
+                                        <span className="bg-emerald-500/20 text-emerald-300 text-[9px] font-bold px-1.5 py-0.2 rounded border border-emerald-500/30">
+                                          ★ FASTEST
+                                        </span>
+                                      )}
+                                      {isSelected && !isRecommended && (
+                                        <span className="bg-ops-blue-muted text-blue-300 text-[9px] font-bold px-1.5 py-0.2 rounded border border-ops-blue-border">
+                                          ✓ SELECTED
+                                        </span>
+                                      )}
+                                    </div>
+
+                                    <div className="text-[10px] text-resq-300 font-sans truncate">
+                                      Driver: <strong className="text-white">{cand.driverName || 'Standby Driver'}</strong> &bull; {locationLabel}
+                                    </div>
+
+                                    <div className="flex items-center gap-2 pt-0.5 text-[10px]">
+                                      <span className="text-ops-teal-bright font-bold">
+                                        {isSelected && roadRoute ? formatDistance(roadRoute.distanceKm) : formatDistance(cand.distanceKm)}
+                                      </span>
+                                      <span className="text-resq-200 font-semibold">
+                                        {isSelected && roadRoute ? formatEta(roadRoute.durationMinutes) : formatEta(cand.etaMinutes)}
+                                      </span>
+                                      <span className="text-[9px] text-emerald-400 bg-emerald-950/40 px-1 py-0.2 rounded border border-emerald-800 font-bold">
+                                        AVAILABLE
+                                      </span>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex flex-col gap-1 items-end flex-shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        promptDispatchConfirmation(cand);
+                                      }}
+                                      className="bg-ops-red hover:bg-red-600 text-white font-mono font-bold text-[10px] px-2.5 py-1 rounded cursor-pointer transition uppercase"
+                                    >
+                                      DISPATCH
+                                    </button>
+                                  </div>
                                 </div>
-                                <span className="text-slate-400 block text-[11px]">Driver: {cand.driverName}</span>
-                                <span className="text-rose-400 font-bold block text-[11px]">
-                                  {cand.distanceKm} km away &bull; {cand.etaMinutes} mins ETA
-                                </span>
                               </div>
-
-                              <div className="flex flex-col gap-1.5 items-end">
-                                <button
-                                  onClick={() => {
-                                    setRecommendation({
-                                      ...recommendation,
-                                      ambulanceId: cand.ambulanceId,
-                                      ambulanceType: cand.type,
-                                      driverName: cand.driverName,
-                                      distanceKm: cand.distanceKm,
-                                      etaMinutes: cand.etaMinutes,
-                                      routePath: cand.routePath,
-                                      reason: `Manual selection of ${cand.ambulanceId} (${cand.distanceKm} km Dijkstra distance)`,
-                                    });
-                                  }}
-                                  className="text-[11px] text-blue-400 hover:text-blue-300 font-bold cursor-pointer"
-                                >
-                                  Preview Route
-                                </button>
-                                <button
-                                  onClick={() => handleAssignCandidate(cand)}
-                                  className="bg-slate-800 hover:bg-slate-700 text-white font-bold text-[11px] px-3 py-1.5 rounded-xl border border-white/10 cursor-pointer shadow-md"
-                                >
-                                  Dispatch This Unit
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="p-2.5 bg-ops-amber-muted border border-ops-amber-border rounded text-amber-300 text-xs flex items-start gap-2 font-mono">
+                        <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5 text-amber-400" />
+                        <div>
+                          <strong className="text-xs">NO AVAILABLE AMBULANCES IN SECTOR</strong>
+                          <p className="text-[10px] text-resq-300 mt-0.5 font-sans">
+                            All fleet ambulances are currently assigned or offline. Awaiting unit release or register additional units via Fleet tab.
+                          </p>
                         </div>
                       </div>
                     )}
 
-                    {/* Destination Hospital Selection */}
-                    <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                      <div>
-                        <span className="font-extrabold text-white block">Assign Receiving Hospital:</span>
-                        <span className="text-slate-400 text-[11px]">Direct ambulance to facility with available emergency beds</span>
+                    {/* Receiving Hospital Selection */}
+                    <div className="pt-2 border-t border-resq-750 flex flex-col gap-1 text-xs font-mono">
+                      <div className="flex justify-between items-center">
+                        <span className="font-bold text-white text-[11px] uppercase">DESTINATION TRAUMA CENTER:</span>
+                        <span className="text-[9px] text-resq-400">BED TELEMETRY</span>
                       </div>
                       <select
                         value={selectedHospitalId}
                         onChange={(e) => setSelectedHospitalId(e.target.value)}
-                        className="p-2 rounded-xl border border-white/10 bg-slate-900 font-semibold text-xs text-white focus:outline-hidden"
+                        className="p-1.5 rounded border border-resq-700 bg-resq-950 font-mono text-xs text-white focus:outline-none"
                       >
                         {hospitals.map((hosp) => (
                           <option key={hosp.hospital_id} value={hosp.hospital_id}>
-                            {hosp.name} ({hosp.node_id}) — {hosp.address}
+                            {hosp.name} [{hosp.node_id}] — {hosp.address}
                           </option>
                         ))}
                       </select>
                     </div>
 
-                    <div className="flex gap-2 pt-2">
+                    {/* Main Confirm & Dispatch CTA */}
+                    <div className="pt-1">
                       <button
-                        onClick={handleConfirmAssignment}
-                        className="bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-500 hover:to-rose-500 text-white font-extrabold py-3 px-5 rounded-2xl text-xs shadow-xl flex items-center gap-2 cursor-pointer sos-glow"
+                        onClick={() => promptDispatchConfirmation(null)}
+                        className="w-full bg-ops-red hover:bg-red-600 text-white font-mono font-bold py-2.5 px-3 rounded text-xs shadow flex items-center justify-center gap-2 cursor-pointer uppercase tracking-wider transition"
                       >
-                        <CheckCircle className="w-4 h-4" /> Confirm & Dispatch Recommended Ambulance ({recommendation.ambulanceId})
+                        <CheckCircle className="w-4 h-4" />
+                        <span>
+                          CONFIRM ALLOCATION &bull; {selectedCandidate?.ambulanceId || recommendation.ambulanceId} (C++)
+                        </span>
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="text-xs text-slate-400 py-3">
-                    {recommendation?.message || 'No automatic recommendation available for this status.'}
+                  <div className="text-xs text-ops-amber bg-ops-amber/10 p-3 border border-ops-amber/30 space-y-1">
+                    <div className="font-mono font-bold flex items-center gap-1.5 uppercase text-[11px] tracking-wider">
+                      <AlertTriangle className="w-3.5 h-3.5 text-ops-amber" />
+                      <span>Zero Units Available</span>
+                    </div>
+                    <p className="text-[11px] text-resq-300 leading-relaxed">
+                      All units in Pune fleet are currently committed to active missions, maintenance, or offline.
+                      Review Fleet registry or register emergency auxiliary unit.
+                    </p>
                   </div>
                 )}
+              </div>
+            ) : selectedAmbulanceDetails ? (
+              /* Ambulance Detail Panel — shown when dispatcher clicks a marker on the map */
+              <div className="space-y-3 animate-in fade-in duration-150">
+                {/* Header */}
+                <div className="flex justify-between items-start border-b border-resq-800 pb-2.5">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider ${
+                        selectedAmbulanceDetails.status === 'AVAILABLE' ? 'bg-ops-teal/20 text-ops-teal border border-ops-teal/40'
+                          : selectedAmbulanceDetails.status === 'TRANSPORTING' ? 'bg-ops-blue/20 text-ops-blue border border-ops-blue/40'
+                          : selectedAmbulanceDetails.status === 'EN_ROUTE' ? 'bg-ops-amber/20 text-ops-amber border border-ops-amber/40'
+                          : selectedAmbulanceDetails.status === 'AT_SCENE' ? 'bg-purple-900/40 text-purple-300 border border-purple-500/40'
+                          : 'bg-resq-800 text-resq-400 border border-resq-700'
+                      }`}>
+                        {selectedAmbulanceDetails.status}
+                      </span>
+                      <span className="font-mono text-[10px] text-resq-400">{selectedAmbulanceDetails.type}</span>
+                    </div>
+                    <h3 className="font-mono font-black text-sm text-resq-100 mt-1">{selectedAmbulanceDetails.ambulance_id}</h3>
+                    <p className="text-[11px] text-resq-400 font-mono">{selectedAmbulanceDetails.vehicle_number}</p>
+                  </div>
+                  <button
+                    onClick={() => setSelectedAmbulanceDetails(null)}
+                    className="text-resq-400 hover:text-resq-100 bg-resq-900 hover:bg-resq-800 px-2 py-1 border border-resq-700 text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 transition-colors cursor-pointer"
+                  >
+                    <X className="w-3 h-3" /> Dismiss
+                  </button>
+                </div>
+
+                {/* Driver Info */}
+                <div className="ops-panel-subtle p-2.5 space-y-1 text-xs">
+                  <span className="text-[9px] font-mono uppercase text-resq-400 tracking-wider block">Crew / Assigned Operator</span>
+                  <div className="flex justify-between items-center">
+                    <span className="text-resq-100 font-medium text-xs">{selectedAmbulanceDetails.driver_name}</span>
+                    <span className="text-resq-300 font-mono text-[11px]">{selectedAmbulanceDetails.driver_phone}</span>
+                  </div>
+                  <div className="text-[10px] text-resq-500 font-mono">OP_ID: {selectedAmbulanceDetails.driver_id}</div>
+                </div>
+
+                {/* Station / Current Location */}
+                <div className="ops-panel-subtle p-2.5 space-y-1 text-xs">
+                  <span className="text-[9px] font-mono uppercase text-resq-400 tracking-wider block">Staging Station / Position</span>
+                  <p className="text-resq-200 font-medium text-[11px] leading-snug">{selectedAmbulanceDetails.station_name}</p>
+                  <p className="text-resq-400 font-mono text-[10px] tnum">
+                    GPS: {selectedAmbulanceDetails.current_lat.toFixed(5)}, {selectedAmbulanceDetails.current_lng.toFixed(5)}
+                  </p>
+                </div>
+
+                {/* Speed & ETA Telemetry — only for moving units */}
+                {(selectedAmbulanceDetails.status === 'TRANSPORTING' || selectedAmbulanceDetails.status === 'EN_ROUTE') && (
+                  <div className="grid grid-cols-3 gap-1.5 text-xs">
+                    <div className="bg-resq-950 p-2 border border-resq-800 text-center">
+                      <span className="text-resq-500 block text-[9px] font-mono uppercase">Speed</span>
+                      <strong className="text-ops-teal font-mono text-xs tnum">{selectedAmbulanceDetails.current_speed_kmh} km/h</strong>
+                    </div>
+                    <div className="bg-resq-950 p-2 border border-resq-800 text-center">
+                      <span className="text-resq-500 block text-[9px] font-mono uppercase">Dist Rem</span>
+                      <strong className="text-ops-amber font-mono text-xs tnum">{selectedAmbulanceDetails.remaining_distance_km} km</strong>
+                    </div>
+                    <div className="bg-resq-950 p-2 border border-resq-800 text-center">
+                      <span className="text-resq-500 block text-[9px] font-mono uppercase">ETA</span>
+                      <strong className="text-ops-red font-mono text-xs tnum">{selectedAmbulanceDetails.eta_minutes} min</strong>
+                    </div>
+                  </div>
+                )}
+
+                {/* Active Mission (TRANSPORTING or EN_ROUTE) */}
+                {selectedAmbulanceDetails.trip_id && (
+                  <div className="ops-panel-subtle p-2.5 border-l-2 border-l-ops-blue space-y-1.5 text-xs">
+                    <span className="text-[9px] font-mono uppercase text-ops-blue tracking-wider block font-bold">Active CAD Mission</span>
+                    <div className="flex justify-between text-resq-300">
+                      <span className="text-resq-500 font-mono text-[10px]">TRIP ID</span>
+                      <span className="font-mono font-bold text-resq-100 text-[11px]">{selectedAmbulanceDetails.trip_id}</span>
+                    </div>
+                    {selectedAmbulanceDetails.patient_id && (
+                      <div className="flex justify-between text-resq-300">
+                        <span className="text-resq-500 font-mono text-[10px]">INCIDENT</span>
+                        <span className="font-mono text-resq-200 text-[11px]">{selectedAmbulanceDetails.patient_id}</span>
+                      </div>
+                    )}
+                    {selectedAmbulanceDetails.origin_name && (
+                      <div className="flex justify-between text-resq-300">
+                        <span className="text-resq-500 font-mono text-[10px]">ORIGIN</span>
+                        <span className="text-right max-w-[170px] truncate text-[11px] text-resq-200">{selectedAmbulanceDetails.origin_name}</span>
+                      </div>
+                    )}
+                    {selectedAmbulanceDetails.destination_name && (
+                      <div className="flex justify-between text-resq-300">
+                        <span className="text-resq-500 font-mono text-[10px]">DEST</span>
+                        <span className="text-right max-w-[170px] truncate text-[11px] text-resq-200">{selectedAmbulanceDetails.destination_name}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-resq-300 font-mono text-[10px]">
+                      <span className="text-resq-500">COVERAGE</span>
+                      <span className="tnum">{selectedAmbulanceDetails.distance_covered_km} / {selectedAmbulanceDetails.route_total_distance_km} km</span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Equipment */}
+                <div className="ops-panel-subtle p-2.5 space-y-1 text-xs">
+                  <span className="text-[9px] font-mono uppercase text-resq-400 tracking-wider block">Life-Support Equipment</span>
+                  <p className="text-resq-300 font-mono text-[11px] leading-relaxed">{selectedAmbulanceDetails.equipment}</p>
+                </div>
+
+                {/* Assign to Patient button */}
+                {selectedAmbulanceDetails.status === 'AVAILABLE' && selectedEmergency && (
+                  <button
+                    onClick={() => {
+                      const cand = {
+                        ambulanceId: selectedAmbulanceDetails.ambulance_id,
+                        type: selectedAmbulanceDetails.type,
+                        driverName: selectedAmbulanceDetails.driver_name,
+                        currentLat: selectedAmbulanceDetails.current_lat,
+                        currentLng: selectedAmbulanceDetails.current_lng,
+                        distanceKm: 0,
+                        etaMinutes: 0,
+                        status: 'AVAILABLE',
+                      };
+                      handlePreviewCandidate(cand);
+                      promptDispatchConfirmation(cand);
+                    }}
+                    className="w-full bg-ops-teal hover:bg-emerald-500 text-resq-950 font-mono font-bold py-2 text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer"
+                  >
+                    <Truck className="w-4 h-4" /> Commit to Active Incident ({selectedEmergency.emergency_id})
+                  </button>
+                )}
+                {selectedAmbulanceDetails.status === 'AVAILABLE' && !selectedEmergency && (
+                  <p className="text-center font-mono text-resq-500 text-[10px] py-1">Select an incident from queue first to commit this unit.</p>
+                )}
+              </div>
+            ) : (
+              /* Normal Empty Standby State (Displayed when no request is selected, without layout jumps) */
+              <div className="flex-1 flex flex-col justify-between p-3 space-y-3 text-resq-400">
+                <div className="text-center space-y-2 py-4">
+                  <div className="w-10 h-10 mx-auto bg-resq-900 border border-resq-700 flex items-center justify-center text-ops-teal">
+                    <ShieldCheck className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="font-mono font-bold text-xs text-resq-100 uppercase tracking-wider">CAD Dispatcher Standby</h3>
+                    <p className="text-[11px] text-resq-400 max-w-xs mx-auto leading-relaxed">
+                      Select an incoming incident from Queue to inspect telemetry, run C++ Dijkstra allocation, and preview road route.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="w-full ops-panel-subtle p-2.5 text-left text-xs space-y-2">
+                  <div className="font-mono font-bold text-[10px] uppercase text-resq-300 tracking-wider flex items-center gap-1.5 pb-1 border-b border-resq-800">
+                    <History className="w-3 h-3 text-ops-blue" /> CAD Dispatch Activity Log
+                  </div>
+                  <div className="space-y-1.5 max-h-56 overflow-y-auto divide-y divide-resq-800/60 font-mono text-[10px]">
+                    {activityLogs.map((log) => (
+                      <div key={log.id} className="pt-1.5 leading-tight flex items-start gap-1.5">
+                        <span className="text-resq-500 whitespace-nowrap tnum">{log.timestamp}</span>
+                        <span className="text-resq-300">{log.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
+      </div>
       )}
 
       {/* ========================================================================= */}
@@ -715,11 +1926,14 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       {/* ========================================================================= */}
       {activeTab === 'ambulances' && (
         <div className="p-4 flex-1">
-          <div className="glass-panel rounded-3xl border border-white/10 shadow-2xl p-6 space-y-4">
-            <div className="flex justify-between items-center border-b border-white/10 pb-4">
+          <div className="ops-panel p-4 space-y-3">
+            <div className="flex justify-between items-center border-b border-resq-800 pb-3">
               <div>
-                <h2 className="text-lg font-black text-white">Pune Fleet & Driver Registry</h2>
-                <p className="text-xs text-slate-400">Track vehicle status, life-support hardware, and driver duty accounts in SQLite</p>
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-ops-teal"></span>
+                  <h2 className="text-sm font-mono font-bold text-resq-100 uppercase tracking-wider">Fleet Asset Registry & Telemetry</h2>
+                </div>
+                <p className="text-[11px] text-resq-400 mt-0.5">Live status, life-support classification, and operator assignments from SQLite engine</p>
               </div>
               <button
                 onClick={() => {
@@ -729,63 +1943,172 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   setNewDriverUser(`driver_${ambulances.length + 1}`);
                   setShowAddAmbModal(true);
                 }}
-                className="bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 cursor-pointer transition"
+                className="bg-ops-teal hover:bg-emerald-500 text-resq-950 font-mono font-bold text-xs px-3 py-1.5 flex items-center gap-1.5 cursor-pointer transition uppercase tracking-wider"
               >
-                <Truck className="w-4 h-4" /> + Register Dummy Ambulance & Driver
+                <Truck className="w-3.5 h-3.5" /> + Register Auxiliary Unit
               </button>
             </div>
 
+            {/* Fleet Status Summary Counters */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pb-3 border-b border-resq-800">
+              {([
+                { label: 'Total Fleet',  count: displayAmbulances.length,                                                                           color: 'text-resq-100',  bg: 'bg-resq-800/60',   f: 'ALL'          },
+                { label: 'Available',    count: displayAmbulances.filter((a: any) => a.status === 'AVAILABLE').length,                              color: 'text-ops-teal',  bg: 'bg-ops-teal/10',   f: 'AVAILABLE'    },
+                { label: 'Transporting', count: displayAmbulances.filter((a: any) => a.status === 'TRANSPORTING').length,                           color: 'text-ops-blue',  bg: 'bg-ops-blue/10',   f: 'TRANSPORTING' },
+                { label: 'Responding',   count: displayAmbulances.filter((a: any) => a.status === 'EN_ROUTE' || a.status === 'AT_SCENE').length,    color: 'text-ops-amber', bg: 'bg-ops-amber/10',  f: 'EN_ROUTE'     },
+                { label: 'Maintenance',  count: displayAmbulances.filter((a: any) => a.status === 'MAINTENANCE').length,                            color: 'text-resq-400',  bg: 'bg-resq-900/60',   f: 'MAINTENANCE'  },
+              ] as const).map(({ label, count, color, bg, f }) => (
+                <button
+                  key={f}
+                  onClick={() => setFleetStatusFilter(fleetStatusFilter === f ? 'ALL' : f)}
+                  className={`${bg} border ${fleetStatusFilter === f ? 'border-ops-teal' : 'border-resq-800'} p-2.5 text-center cursor-pointer hover:border-ops-teal/50 transition`}
+                >
+                  <div className={`text-lg font-mono font-bold tnum ${color}`}>{count}</div>
+                  <div className="text-[10px] text-resq-500 uppercase tracking-wider">{label}</div>
+                </button>
+              ))}
+            </div>
+
+            {/* Search & Filter Bar */}
+            <div className="flex flex-wrap items-center gap-2 pb-2">
+              <div className="relative flex-1 min-w-[180px]">
+                <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-resq-500" />
+                <input
+                  type="text"
+                  placeholder="Search by ID, plate, driver, station..."
+                  value={fleetSearch}
+                  onChange={e => setFleetSearch(e.target.value)}
+                  className="w-full bg-resq-900 border border-resq-700 text-resq-200 text-xs font-mono pl-7 pr-3 py-1.5 focus:outline-none focus:border-ops-teal placeholder-resq-600"
+                />
+              </div>
+              <div className="flex items-center gap-1 text-[10px] font-mono text-resq-400">
+                {(['ALL','AVAILABLE','TRANSPORTING','EN_ROUTE','MAINTENANCE'] as const).map(s => (
+                  <button
+                    key={s}
+                    onClick={() => setFleetStatusFilter(s)}
+                    className={`px-2 py-1 border transition cursor-pointer ${fleetStatusFilter === s ? 'bg-ops-teal/20 text-ops-teal border-ops-teal/40' : 'border-resq-700 text-resq-500 hover:text-resq-300 hover:border-resq-600'}`}
+                  >
+                    {s === 'EN_ROUTE' ? 'RESPONDING' : s}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Fleet Table */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-900/60 text-slate-400 font-extrabold border-b border-white/10">
-                  <tr>
-                    <th className="p-3">Vehicle Code</th>
-                    <th className="p-3">License Plate</th>
-                    <th className="p-3">Type</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Station Node</th>
-                    <th className="p-3">Assigned Driver</th>
-                    <th className="p-3">Life-Support Equipment</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5 text-slate-300">
-                  {ambulances.map((amb) => (
-                    <tr key={amb.id} className="hover:bg-white/5 transition">
-                      <td className="p-3 font-extrabold text-white">{amb.ambulance_id}</td>
-                      <td className="p-3 font-mono text-slate-400">{amb.vehicle_number}</td>
-                      <td className="p-3">
-                        <span className="bg-slate-800 text-slate-200 px-2 py-0.5 rounded-md font-bold text-[10px]">
-                          {amb.type}
-                        </span>
-                      </td>
-                      <td className="p-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] uppercase ${
-                            amb.status === 'AVAILABLE'
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-                              : amb.status === 'ASSIGNED'
-                              ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
-                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                          }`}
-                        >
-                          {amb.status}
-                        </span>
-                      </td>
-                      <td className="p-3 font-semibold text-slate-200">{amb.current_node || 'N01'}</td>
-                      <td className="p-3">
-                        {amb.driver_name ? (
-                          <span>{amb.driver_name} ({amb.driver_phone})</span>
-                        ) : (
-                          <span className="text-slate-500">Unassigned</span>
-                        )}
-                      </td>
-                      <td className="p-3 max-w-xs truncate text-slate-400" title={amb.equipment}>
-                        {amb.equipment}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              {(() => {
+                const srch = fleetSearch.toLowerCase();
+                const filtered = displayAmbulances.filter((amb: any) => {
+                  const matchStatus = fleetStatusFilter === 'ALL'
+                    ? true
+                    : fleetStatusFilter === 'EN_ROUTE'
+                      ? (amb.status === 'EN_ROUTE' || amb.status === 'AT_SCENE')
+                      : amb.status === fleetStatusFilter;
+                  const matchSearch = !fleetSearch
+                    ? true
+                    : amb.ambulance_id.toLowerCase().includes(srch)
+                      || (amb.vehicle_number || '').toLowerCase().includes(srch)
+                      || (amb.driver_name || '').toLowerCase().includes(srch)
+                      || (amb.station_name || '').toLowerCase().includes(srch);
+                  return matchStatus && matchSearch;
+                });
+                const statusOrd: Record<string, number> = { AVAILABLE: 0, EN_ROUTE: 1, AT_SCENE: 2, TRANSPORTING: 3, MAINTENANCE: 4 };
+                const sorted = [...filtered].sort((a: any, b: any) => {
+                  const ao = statusOrd[a.status] ?? 5;
+                  const bo = statusOrd[b.status] ?? 5;
+                  return ao !== bo ? ao - bo : a.ambulance_id.localeCompare(b.ambulance_id);
+                });
+
+                if (sorted.length === 0) return (
+                  <div className="py-12 text-center text-resq-500 font-mono">
+                    <Truck className="w-8 h-8 mx-auto mb-2 opacity-30" />
+                    <p className="text-sm">No units match your search or filter</p>
+                    <button onClick={() => { setFleetSearch(''); setFleetStatusFilter('ALL'); }} className="mt-2 text-ops-teal text-xs underline cursor-pointer">Clear filters</button>
+                  </div>
+                );
+
+                return (
+                  <>
+                    <div className="text-[10px] text-resq-500 font-mono mb-1.5">
+                      Showing {sorted.length} of {displayAmbulances.length} units — AVAILABLE units listed first
+                    </div>
+                    <table className="w-full text-left text-xs font-mono">
+                      <thead className="bg-resq-950 text-resq-400 font-bold border-b border-resq-800 text-[10px] uppercase tracking-wider">
+                        <tr>
+                          <th className="p-2.5">Unit ID</th>
+                          <th className="p-2.5">Plate</th>
+                          <th className="p-2.5">Type</th>
+                          <th className="p-2.5">Status</th>
+                          <th className="p-2.5">Station / Location</th>
+                          <th className="p-2.5">Driver</th>
+                          <th className="p-2.5">Speed</th>
+                          <th className="p-2.5">ETA</th>
+                          <th className="p-2.5">Active Trip</th>
+                          <th className="p-2.5">Equipment</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-resq-800/60 text-resq-300 text-[11px]">
+                        {sorted.map((amb: any) => (
+                          <tr
+                            key={amb.ambulance_id}
+                            className={`hover:bg-resq-900/60 transition cursor-pointer ${amb.status === 'AVAILABLE' ? 'border-l-2 border-l-ops-teal/50' : ''}`}
+                            onClick={() => setSelectedAmbulanceDetails(amb)}
+                          >
+                            <td className="p-2.5 font-bold text-resq-100">{amb.ambulance_id}</td>
+                            <td className="p-2.5 text-resq-400">{amb.vehicle_number}</td>
+                            <td className="p-2.5">
+                              <span className="bg-resq-900 text-resq-300 px-1.5 py-0.5 border border-resq-700 text-[9px] font-bold">
+                                {amb.type}
+                              </span>
+                            </td>
+                            <td className="p-2.5">
+                              <span
+                                className={`px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+                                  amb.status === 'AVAILABLE'
+                                    ? 'bg-ops-teal/20 text-ops-teal border border-ops-teal/40'
+                                    : amb.status === 'TRANSPORTING'
+                                    ? 'bg-ops-blue/20 text-ops-blue border border-ops-blue/40'
+                                    : amb.status === 'EN_ROUTE'
+                                    ? 'bg-ops-amber/20 text-ops-amber border border-ops-amber/40'
+                                    : amb.status === 'AT_SCENE'
+                                    ? 'bg-purple-900/40 text-purple-300 border border-purple-500/40'
+                                    : 'bg-resq-800 text-resq-400 border border-resq-700'
+                                }`}
+                              >
+                                {amb.status}
+                              </span>
+                            </td>
+                            <td className="p-2.5 text-resq-300 max-w-[170px] truncate" title={amb.station_name}>
+                              {amb.station_name}
+                            </td>
+                            <td className="p-2.5">
+                              {amb.driver_name ? (
+                                <span className="text-resq-200">{amb.driver_name}</span>
+                              ) : (
+                                <span className="text-resq-600">Unassigned</span>
+                              )}
+                            </td>
+                            <td className="p-2.5 text-ops-teal tnum">
+                              {amb.current_speed_kmh > 0 ? `${Math.round(amb.current_speed_kmh)} km/h` : '—'}
+                            </td>
+                            <td className="p-2.5 text-ops-red tnum font-semibold">
+                              {amb.eta_minutes > 0 ? formatEtaCompact(amb.eta_minutes) : '—'}
+                            </td>
+                            <td className="p-2.5 text-resq-400 max-w-[150px] truncate" title={amb.trip_id ?? ''}>
+                              {amb.trip_id ? (
+                                <span className="text-ops-blue font-bold">{amb.trip_id}</span>
+                              ) : '—'}
+                            </td>
+                            <td className="p-2.5 max-w-xs truncate text-resq-400" title={amb.equipment}>
+                              {amb.equipment}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -796,43 +2119,90 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       {/* ========================================================================= */}
       {activeTab === 'hospitals' && (
         <div className="p-4 flex-1">
-          <div className="glass-panel rounded-3xl border border-white/10 shadow-2xl p-6 space-y-4">
-            <div className="border-b border-white/10 pb-4">
-              <h2 className="text-lg font-black text-white">Pune Hospital Network & Bed Capacity</h2>
-              <p className="text-xs text-slate-400">Real-time facility capacity for ambulance triage and destination assignment</p>
+          <div className="ops-panel p-4 space-y-3">
+            <div className="border-b border-resq-800 pb-3 flex justify-between items-center">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-ops-blue"></span>
+                  <h2 className="text-sm font-mono font-bold text-resq-100 uppercase tracking-wider">Hospital Facility Network & Triage Capacity</h2>
+                </div>
+                <p className="text-[11px] text-resq-400 mt-0.5">Real-time emergency bed telemetry and specialty units across Pune jurisdiction</p>
+              </div>
+              <span className="text-[10px] font-mono text-resq-400 bg-resq-950 px-2.5 py-1 border border-resq-800">
+                10 VERIFIED CENTERS
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {hospitals.map((hosp) => (
-                <div key={hosp.id} className="glass-card rounded-2xl p-4 border border-white/10 space-y-3 text-xs">
-                  <div className="flex justify-between items-start">
-                    <div>
-                      <h3 className="font-extrabold text-white text-sm">{hosp.name}</h3>
-                      <span className="text-slate-400 block text-[11px]">{hosp.address}</span>
-                      <span className="text-blue-400 block mt-1 font-bold">Helpline: {hosp.phone}</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {VERIFIED_PUNE_HOSPITALS.map((hosp) => {
+                const bedSummary = getHospitalBedSummary(hosp);
+                return (
+                  <div key={hosp.hospital_id} className="ops-panel-subtle p-3 space-y-2.5 text-xs hover:border-resq-600 transition">
+                    <div className="flex justify-between items-start">
+                      <div className="space-y-0.5">
+                        <span className="text-[9px] font-mono text-ops-teal font-bold uppercase tracking-wider block">{hosp.type}</span>
+                        <h3 className="font-bold text-resq-100 text-xs">{hosp.name}</h3>
+                        <span className="text-resq-400 block text-[10px] truncate max-w-[220px]">{hosp.address}</span>
+                        <span className="text-ops-blue block font-mono text-[10px] pt-0.5">📞 {hosp.phone}</span>
+                      </div>
+                      <span className="bg-resq-950 text-resq-300 font-mono text-[10px] px-2 py-0.5 border border-resq-700">
+                        {hosp.node_id}
+                      </span>
                     </div>
-                    <span className="bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-full font-bold text-[10px] border border-emerald-500/30">
-                      {hosp.node_id}
-                    </span>
-                  </div>
 
-                  <div className="border-t border-white/10 pt-2.5 space-y-1.5">
-                    <span className="font-bold text-slate-300 block text-[10px] uppercase">Facility Beds:</span>
-                    {hosp.facilities && hosp.facilities.length > 0 ? (
-                      hosp.facilities.map((fac: any, idx: number) => (
-                        <div key={idx} className="flex justify-between bg-slate-900/60 px-2.5 py-1.5 rounded-xl border border-white/5">
-                          <span className="text-slate-300">{fac.facility_name}</span>
-                          <span className="font-bold text-emerald-400">
-                            {fac.available_beds} / {fac.total_beds} available
-                          </span>
+                    {/* Bed Capacity Grid (Available = Total - Occupied) */}
+                    <div className="bg-resq-950 p-2.5 border border-resq-800 space-y-2">
+                      <div className="flex justify-between items-center text-[10px] font-mono">
+                        <span className="text-resq-400 uppercase tracking-wider">Bed Telemetry</span>
+                        <span className="text-ops-teal font-bold tnum">{bedSummary.availableBeds} Available</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1 text-center font-mono text-[10px]">
+                        <div className="bg-resq-900 p-1.5 border border-resq-800">
+                          <span className="text-resq-500 block text-[8px] uppercase">Total</span>
+                          <strong className="text-resq-200 text-xs tnum">{bedSummary.totalBeds}</strong>
                         </div>
-                      ))
-                    ) : (
-                      <span className="text-slate-500">Emergency unit operational</span>
-                    )}
+                        <div className="bg-resq-900 p-1.5 border border-resq-800">
+                          <span className="text-resq-500 block text-[8px] uppercase">Occupied</span>
+                          <strong className="text-ops-amber text-xs tnum">{bedSummary.occupiedBeds}</strong>
+                        </div>
+                        <div className="bg-ops-teal/10 p-1.5 border border-ops-teal/30">
+                          <span className="text-ops-teal block text-[8px] font-bold uppercase">Available</span>
+                          <strong className="text-ops-teal text-xs tnum">{bedSummary.availableBeds}</strong>
+                        </div>
+                      </div>
+
+                      {/* Ward-level breakdown */}
+                      <div className="space-y-0.5 pt-1 border-t border-resq-800/60 font-mono text-[10px]">
+                        {hosp.facilities.map((fac, idx) => (
+                          <div key={idx} className="flex justify-between text-resq-400 text-[10px]">
+                            <span>{fac.facility_name}</span>
+                            <span className="text-resq-200 tnum">
+                              {fac.available_beds} / {fac.total_beds} ({Math.round(((fac.total_beds - fac.available_beds) / fac.total_beds) * 100)}% occ)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Specialties */}
+                    <div className="space-y-1">
+                      <span className="text-[9px] font-mono text-resq-400 uppercase tracking-wider block">Specialties</span>
+                      <div className="flex flex-wrap gap-1">
+                        {hosp.specialties.map((spec, idx) => (
+                          <span key={idx} className="bg-resq-900 text-resq-300 font-mono text-[9px] px-1.5 py-0.5 border border-resq-800">
+                            {spec}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="text-[9px] font-mono text-resq-500 pt-1 border-t border-resq-800/60 flex justify-between items-center">
+                      <span>{hosp.demoLabel}</span>
+                      <span className="tnum">{hosp.lastBedUpdate}</span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -842,87 +2212,90 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       {/* TAB 4: System Analytics & Audit Logs */}
       {/* ========================================================================= */}
       {activeTab === 'analytics' && (
-        <div className="p-4 flex-1 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="glass-panel p-4 rounded-3xl border border-white/10 shadow-lg space-y-2 text-xs">
-              <h3 className="font-extrabold text-white border-b border-white/10 pb-2 flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-rose-500" /> Triage Severity Breakdown
+        <div className="p-4 flex-1 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="ops-panel p-3.5 space-y-2 text-xs">
+              <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-resq-100 border-b border-resq-800 pb-2 flex items-center gap-2">
+                <BarChart3 className="w-3.5 h-3.5 text-ops-red" /> Triage Severity Matrix
               </h3>
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1 pt-1 font-mono text-[11px]">
                 {analyticsData?.severity_breakdown?.map((item: any, i: number) => (
-                  <div key={i} className="flex justify-between p-2 rounded-xl bg-slate-900/60 border border-white/5">
-                    <span className="font-bold text-slate-300">{item.severity}</span>
-                    <span className="font-black bg-rose-500/20 text-rose-300 px-2 py-0.5 rounded-md">
-                      {item.count} cases
+                  <div key={i} className="flex justify-between p-2 bg-resq-950 border border-resq-800">
+                    <span className="text-resq-300">{item.severity}</span>
+                    <span className="text-ops-red font-bold tnum">
+                      {item.count} missions
                     </span>
                   </div>
-                )) || <div className="text-slate-500">No data</div>}
+                )) || <div className="text-resq-500">No telemetry recorded</div>}
               </div>
             </div>
 
-            <div className="glass-panel p-4 rounded-3xl border border-white/10 shadow-lg space-y-2 text-xs">
-              <h3 className="font-extrabold text-white border-b border-white/10 pb-2 flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-blue-500" /> Emergency Categories
+            <div className="ops-panel p-3.5 space-y-2 text-xs">
+              <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-resq-100 border-b border-resq-800 pb-2 flex items-center gap-2">
+                <ShieldAlert className="w-3.5 h-3.5 text-ops-blue" /> Incident Classifications
               </h3>
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1 pt-1 font-mono text-[11px]">
                 {analyticsData?.type_breakdown?.map((item: any, i: number) => (
-                  <div key={i} className="flex justify-between p-2 rounded-xl bg-slate-900/60 border border-white/5">
-                    <span className="font-bold text-slate-300">{item.emergency_type}</span>
-                    <span className="font-black bg-blue-500/20 text-blue-300 px-2 py-0.5 rounded-md">
-                      {item.count} cases
+                  <div key={i} className="flex justify-between p-2 bg-resq-950 border border-resq-800">
+                    <span className="text-resq-300">{item.emergency_type}</span>
+                    <span className="text-ops-blue font-bold tnum">
+                      {item.count} missions
                     </span>
                   </div>
-                )) || <div className="text-slate-500">No data</div>}
+                )) || <div className="text-resq-500">No telemetry recorded</div>}
               </div>
             </div>
 
-            <div className="glass-panel p-4 rounded-3xl border border-white/10 shadow-lg space-y-2 text-xs">
-              <h3 className="font-extrabold text-white border-b border-white/10 pb-2 flex items-center gap-2">
-                <CheckCircle className="w-4 h-4 text-emerald-500" /> Lifecycle Status Breakdown
+            <div className="ops-panel p-3.5 space-y-2 text-xs">
+              <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-resq-100 border-b border-resq-800 pb-2 flex items-center gap-2">
+                <CheckCircle className="w-3.5 h-3.5 text-ops-teal" /> Lifecycle Disposition
               </h3>
-              <div className="space-y-1.5 pt-1">
+              <div className="space-y-1 pt-1 font-mono text-[11px]">
                 {analyticsData?.status_breakdown?.map((item: any, i: number) => (
-                  <div key={i} className="flex justify-between p-2 rounded-xl bg-slate-900/60 border border-white/5">
-                    <span className="font-bold text-slate-300">{item.status}</span>
-                    <span className="font-black bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded-md">
+                  <div key={i} className="flex justify-between p-2 bg-resq-950 border border-resq-800">
+                    <span className="text-resq-300">{item.status}</span>
+                    <span className="text-ops-teal font-bold tnum">
                       {item.count}
                     </span>
                   </div>
-                )) || <div className="text-slate-500">No data</div>}
+                )) || <div className="text-resq-500">No telemetry recorded</div>}
               </div>
             </div>
           </div>
 
           {/* Audit Logs Table */}
-          <div className="glass-panel rounded-3xl border border-white/10 shadow-lg p-5 space-y-3">
-            <h3 className="font-extrabold text-sm text-white border-b border-white/10 pb-2">
-              Chronological Audit Trail (Doubly Linked List + SQLite Engine)
-            </h3>
+          <div className="ops-panel p-4 space-y-3">
+            <div className="border-b border-resq-800 pb-2 flex justify-between items-center">
+              <h3 className="font-mono font-bold text-xs uppercase tracking-wider text-resq-100 flex items-center gap-2">
+                <History className="w-3.5 h-3.5 text-ops-teal" /> Chronological CAD Audit Trail (Doubly Linked List + SQLite Engine)
+              </h3>
+              <span className="text-[10px] font-mono text-resq-500">VERIFIED STATE MACHINE</span>
+            </div>
             <div className="overflow-x-auto max-h-60 overflow-y-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-900/60 text-slate-400 font-bold border-b border-white/10">
+              <table className="w-full text-left text-xs font-mono">
+                <thead className="bg-resq-950 text-resq-400 font-bold border-b border-resq-800 text-[10px] uppercase tracking-wider">
                   <tr>
-                    <th className="p-2.5">Timestamp</th>
-                    <th className="p-2.5">Incident ID</th>
-                    <th className="p-2.5">Action Executed</th>
-                    <th className="p-2.5">Operator</th>
-                    <th className="p-2.5">Details</th>
+                    <th className="p-2">Timestamp</th>
+                    <th className="p-2">Incident ID</th>
+                    <th className="p-2">Action Executed</th>
+                    <th className="p-2">Operator</th>
+                    <th className="p-2">Details</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/5 text-slate-300">
+                <tbody className="divide-y divide-resq-800/60 text-resq-300 text-[11px]">
                   {analyticsData?.recent_audits?.map((log: any, idx: number) => (
-                    <tr key={idx} className="hover:bg-white/5 transition">
-                      <td className="p-2.5 text-slate-500 font-mono text-[11px]">{log.timestamp}</td>
-                      <td className="p-2.5 font-bold text-white">{log.emergency_id || 'SYSTEM'}</td>
-                      <td className="p-2.5">
-                        <span className="bg-slate-800 text-slate-200 px-2 py-0.5 rounded font-bold text-[10px]">
+                    <tr key={idx} className="hover:bg-resq-900/60 transition">
+                      <td className="p-2 text-resq-500 tnum">{log.timestamp}</td>
+                      <td className="p-2 font-bold text-resq-100">{log.emergency_id || 'SYSTEM'}</td>
+                      <td className="p-2">
+                        <span className="bg-resq-900 text-resq-300 px-1.5 py-0.5 border border-resq-700 text-[9px] font-bold">
                           {log.action}
                         </span>
                       </td>
-                      <td className="p-2.5 font-medium">{log.performed_by || 'Auto'}</td>
-                      <td className="p-2.5 text-slate-400 max-w-sm truncate">{log.details}</td>
+                      <td className="p-2 text-resq-400">{log.user_id || 'SYSTEM'}</td>
+                      <td className="p-2 text-resq-300">{log.details}</td>
                     </tr>
-                  )) || <tr><td colSpan={5} className="p-3 text-center text-slate-500">No logs yet</td></tr>}
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -930,54 +2303,357 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         </div>
       )}
 
-      {/* Cancel Emergency Modal */}
-      {showCancelModal && selectedEmergency && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-50 backdrop-blur-xs">
-          <div className="glass-panel border border-white/20 rounded-3xl max-w-sm w-full p-6 space-y-4 shadow-2xl animate-in zoom-in-95">
-            <h3 className="font-black text-white text-base">Cancel Incident {selectedEmergency.emergency_id}</h3>
-            <p className="text-xs text-slate-400">
-              Please specify a reason for cancellation. Any assigned vehicle will be freed in SQLite and the priority queue.
-            </p>
-            <textarea
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              className="w-full glass-card border border-white/10 rounded-2xl p-3 text-xs h-24 text-white focus:outline-hidden"
-              placeholder="Reason for cancellation..."
-            />
-            <div className="flex justify-end gap-2 text-xs">
+      {/* Dispatch Confirmation Dialog Modal (Rendered via React Portal onto document.body) */}
+      {showConfirmModal && selectedEmergency && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-[9999] backdrop-blur-xs overflow-y-auto font-sans"
+          onClick={() => !isAssigning && setShowConfirmModal(false)}
+        >
+          <div
+            className="ops-panel max-w-lg w-full p-5 space-y-4 shadow-2xl text-xs my-8 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center border-b border-resq-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-ops-red/20 border border-ops-red/40 flex items-center justify-center text-ops-red">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-mono font-bold text-resq-100 text-sm uppercase tracking-wider">Mission Dispatch Authorization</h3>
+                  <p className="text-[10px] text-resq-400 font-mono">Verify target incident coordinates, assigned asset, and hospital triage</p>
+                </div>
+              </div>
               <button
-                onClick={() => setShowCancelModal(false)}
-                className="px-4 py-2 text-slate-400 hover:text-white rounded-xl transition cursor-pointer"
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                disabled={isAssigning}
+                className="text-resq-400 hover:text-resq-100 font-mono text-sm px-2 py-1 cursor-pointer transition"
               >
-                Go Back
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 font-mono">
+              {/* Target Patient Card */}
+              <div className="ops-panel-subtle p-3 space-y-1.5 border-l-2 border-l-ops-red">
+                <div className="flex justify-between items-center">
+                  <span className="text-[9px] uppercase tracking-wider text-resq-400">Target Incident Telemetry</span>
+                  <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase bg-ops-red/20 text-ops-red border border-ops-red/40">
+                    {selectedEmergency.severity || 'EMERGENCY'}
+                  </span>
+                </div>
+                <div className="font-bold text-xs text-resq-100 font-sans">
+                  {selectedEmergency.patient_name || 'Emergency Patient'} ({selectedEmergency.emergency_id})
+                </div>
+                <div className="text-[11px] text-resq-300 font-sans">
+                  {selectedEmergency.address}
+                </div>
+                <div className="text-[10px] text-resq-500 tnum">
+                  GPS: {selectedEmergency.latitude.toFixed(5)}, {selectedEmergency.longitude.toFixed(5)}
+                </div>
+              </div>
+
+              {/* Selected Ambulance Details */}
+              <div className="ops-panel-subtle p-3 space-y-1.5 border-l-2 border-l-ops-teal">
+                <div className="flex justify-between items-center">
+                  <span className="text-[9px] uppercase tracking-wider text-ops-teal">Allocated Fleet Asset</span>
+                  <span className="bg-ops-teal/20 text-ops-teal text-[9px] font-bold px-1.5 py-0.5 border border-ops-teal/40">
+                    {candidateToAssign?.type || recommendation?.ambulanceType || 'ALS'}
+                  </span>
+                </div>
+                <div className="font-bold text-xs text-resq-100 flex items-center justify-between">
+                  <span>UNIT: {candidateToAssign?.ambulanceId || recommendation?.ambulanceId}</span>
+                  <span className="text-[10px] text-resq-400 font-normal">
+                    OPERATOR: <strong className="text-resq-200">{candidateToAssign?.driverName || recommendation?.driverName || 'Standby Driver'}</strong>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
+                  <div className="bg-resq-950 p-2 border border-resq-800">
+                    <span className="text-resq-500 block text-[9px] uppercase">Route Distance</span>
+                    <strong className="text-resq-100 font-bold text-xs tnum">
+                      {formatDistance(roadRoute?.distanceKm ?? candidateToAssign?.distanceKm ?? recommendation?.distanceKm)}
+                    </strong>
+                    <span className="text-[8px] text-ops-blue block pt-0.5">
+                      {roadRoute ? 'OSRM Driving Geometry' : 'Road Route Matrix'}
+                    </span>
+                  </div>
+                  <div className="bg-resq-950 p-2 border border-resq-800">
+                    <span className="text-resq-500 block text-[9px] uppercase">Target ETA</span>
+                    <strong className="text-ops-teal font-bold text-xs tnum">
+                      {formatEta(roadRoute?.durationMinutes ?? candidateToAssign?.etaMinutes ?? recommendation?.etaMinutes)}
+                    </strong>
+                    <span className="text-[8px] text-resq-500 block pt-0.5">Road Network Duration</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hospital Destination */}
+              <div className="ops-panel-subtle p-2.5 text-[11px] flex justify-between items-center">
+                <div>
+                  <span className="text-[9px] text-resq-500 uppercase block">Receiving Facility</span>
+                  <strong className="text-resq-200 font-sans text-xs">
+                    {hospitals.find((h) => h.hospital_id === selectedHospitalId)?.name || 'Default Pune Emergency Hospital'}
+                  </strong>
+                </div>
+                <span className="text-[9px] text-ops-teal font-mono bg-ops-teal/10 px-2 py-0.5 border border-ops-teal/30">
+                  READY
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2.5 pt-3 border-t border-resq-800 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setShowConfirmModal(false)}
+                disabled={isAssigning}
+                className="px-3.5 py-2 text-resq-300 hover:text-resq-100 bg-resq-900 hover:bg-resq-800 border border-resq-700 uppercase tracking-wider cursor-pointer transition"
+              >
+                Abort & Review
               </button>
               <button
-                onClick={handleCancelEmergency}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl transition cursor-pointer shadow-lg"
+                type="button"
+                onClick={handleConfirmAssignment}
+                disabled={isAssigning}
+                className="px-4 py-2 bg-ops-red hover:bg-rose-600 text-white font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
               >
-                Confirm Cancellation
+                {isAssigning ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                <span>{isAssigning ? 'Transmitting...' : 'Authorize Dispatch'}</span>
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {/* Add Dummy Ambulance & Driver Modal */}
+      {/* Cancel Emergency Modal (Rendered via React Portal onto document.body) */}
+      {showCancelModal && selectedEmergency && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-[9999] backdrop-blur-xs overflow-y-auto font-sans"
+          onClick={() => !isCanceling && setShowCancelModal(false)}
+        >
+          <div
+            className="ops-panel border-ops-amber/50 max-w-md w-full p-5 space-y-3.5 shadow-2xl text-xs my-8 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex justify-between items-center border-b border-resq-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-ops-amber/20 border border-ops-amber/40 flex items-center justify-center text-ops-amber">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-mono font-bold text-resq-100 text-sm uppercase tracking-wider">Cancel CAD Incident</h3>
+                  <p className="text-[10px] text-resq-400 font-mono">Incident #{selectedEmergency.emergency_id}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={isCanceling}
+                className="text-resq-400 hover:text-resq-100 font-mono text-sm px-2 py-1 cursor-pointer transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Target Request Info */}
+            <div className="ops-panel-subtle p-3 space-y-1 font-mono">
+              <div className="flex justify-between items-center">
+                <span className="text-[9px] uppercase tracking-wider text-resq-500">Target Record</span>
+                <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase bg-ops-amber/20 text-ops-amber border border-ops-amber/40">
+                  {selectedEmergency.status}
+                </span>
+              </div>
+              <div className="font-bold text-xs text-resq-100 font-sans">
+                {selectedEmergency.patient_name || 'Emergency Patient'} ({selectedEmergency.emergency_id})
+              </div>
+              <div className="text-[11px] text-resq-300 font-sans">
+                {selectedEmergency.address}
+              </div>
+            </div>
+
+            {/* Warning for Assigned/Dispatched Request */}
+            {selectedEmergency.ambulance_code ? (
+              <div className="p-2.5 bg-ops-amber/10 border border-ops-amber/30 text-xs space-y-1 font-mono">
+                <div className="flex items-center gap-1.5 font-bold text-ops-amber text-[11px]">
+                  <AlertTriangle className="w-3.5 h-3.5 text-ops-amber flex-shrink-0" />
+                  <span>UNIT DISPATCHED: {selectedEmergency.ambulance_code}</span>
+                </div>
+                <p className="text-[10px] text-resq-300 leading-relaxed font-sans">
+                  Unit <strong>{selectedEmergency.ambulance_code}</strong> will abort mission and release back to <strong>AVAILABLE</strong> in fleet registry.
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] text-resq-400 leading-relaxed font-mono">
+                Pending incident will be flagged as <strong>CANCELLED</strong> in chronological audit trail.
+              </p>
+            )}
+
+            {/* Reason Category Selector */}
+            <div className="space-y-1 font-mono">
+              <label className="text-[10px] uppercase text-resq-400 block tracking-wider">
+                Cancellation Classification
+              </label>
+              <select
+                value={cancelCategory}
+                onChange={(e) => setCancelCategory(e.target.value as any)}
+                className="w-full bg-resq-950 border border-resq-800 px-2.5 py-1.5 text-xs text-resq-200 focus:outline-hidden focus:border-ops-amber"
+              >
+                <option value="Duplicate request">Duplicate request</option>
+                <option value="Patient no longer needs an ambulance">Patient no longer needs an ambulance</option>
+                <option value="Request created by mistake">Request created by mistake</option>
+                <option value="Other">Other (enter custom reason below)</option>
+              </select>
+            </div>
+
+            {/* Optional / Custom Explanation Input */}
+            <div className="space-y-1 font-mono">
+              <label className="text-[10px] uppercase text-resq-500 block tracking-wider">
+                {cancelCategory === 'Other' ? 'Mandatory Reason Notes *' : 'Audit Trail Notes (Optional)'}
+              </label>
+              <textarea
+                value={cancelExplanation}
+                onChange={(e) => setCancelExplanation(e.target.value)}
+                rows={2}
+                placeholder={
+                  cancelCategory === 'Other'
+                    ? 'State specific reason for cancellation...'
+                    : 'Optional note for audit logs...'
+                }
+                className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-200 focus:outline-hidden focus:border-ops-amber resize-none font-sans"
+              />
+            </div>
+
+            {/* Actions: Keep Request vs Confirm Cancellation */}
+            <div className="flex justify-end gap-2 pt-2.5 border-t border-resq-800 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                disabled={isCanceling}
+                className="px-3 py-1.5 bg-resq-900 hover:bg-resq-800 text-resq-300 hover:text-resq-100 border border-resq-700 uppercase tracking-wider cursor-pointer transition"
+              >
+                Keep Active
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelEmergency}
+                disabled={isCanceling || (cancelCategory === 'Other' && !cancelExplanation.trim())}
+                className="px-3.5 py-1.5 bg-ops-amber hover:bg-amber-600 disabled:opacity-50 text-resq-950 font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+              >
+                {isCanceling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
+                <span>{isCanceling ? 'Cancelling...' : 'Confirm Cancel'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Permanent Delete Emergency Modal (Rendered via React Portal onto document.body) */}
+      {showDeleteModal && selectedEmergency && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 bg-black/90 flex items-center justify-center p-4 z-[9999] backdrop-blur-xs overflow-y-auto font-sans"
+          onClick={() => !isDeleting && setShowDeleteModal(false)}
+        >
+          <div
+            className="ops-panel border-ops-red max-w-md w-full p-5 space-y-3.5 shadow-2xl text-xs my-8 animate-in zoom-in-95 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex justify-between items-center border-b border-resq-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 bg-ops-red/20 border border-ops-red/50 flex items-center justify-center text-ops-red">
+                  <Trash2 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-mono font-bold text-ops-red text-sm uppercase tracking-wider">Permanent Database Purge</h3>
+                  <p className="text-[10px] text-resq-400 font-mono">Incident #{selectedEmergency.emergency_id}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                disabled={isDeleting}
+                className="text-resq-400 hover:text-resq-100 font-mono text-sm px-2 py-1 cursor-pointer transition"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Target Request Info */}
+            <div className="ops-panel-subtle p-3 space-y-1 font-mono">
+              <div className="flex justify-between items-center">
+                <span className="text-[9px] uppercase tracking-wider text-resq-500">Record to Purge</span>
+                <span className="px-1.5 py-0.5 text-[9px] font-bold uppercase bg-ops-red/20 text-ops-red border border-ops-red/40">
+                  {selectedEmergency.status}
+                </span>
+              </div>
+              <div className="font-bold text-xs text-resq-100 font-sans">
+                {selectedEmergency.patient_name || 'Emergency Patient'} ({selectedEmergency.emergency_id})
+              </div>
+              <div className="text-[11px] text-resq-300 font-sans">
+                {selectedEmergency.address}
+              </div>
+            </div>
+
+            {/* Danger Warning Notice */}
+            <div className="p-2.5 bg-ops-red/10 border border-ops-red/40 text-xs space-y-1 font-mono">
+              <div className="flex items-center gap-1.5 font-bold text-ops-red text-[11px]">
+                <AlertTriangle className="w-3.5 h-3.5 text-ops-red flex-shrink-0" />
+                <span>IRREVERSIBLE DATABASE ACTION</span>
+              </div>
+              <p className="text-[10px] text-resq-300 leading-relaxed font-sans">
+                Permanently wipes incident #{selectedEmergency.emergency_id} and relational keys from SQLite.
+                {selectedEmergency.ambulance_code ? (
+                  <span className="block mt-1 text-ops-amber font-mono text-[10px]">
+                    Assigned unit {selectedEmergency.ambulance_code} will be restored to AVAILABLE.
+                  </span>
+                ) : null}
+              </p>
+            </div>
+
+            {/* Actions: Cancel vs Confirm Delete */}
+            <div className="flex justify-end gap-2 pt-2.5 border-t border-resq-800 font-mono text-xs">
+              <button
+                type="button"
+                onClick={() => setShowDeleteModal(false)}
+                disabled={isDeleting}
+                className="px-3 py-1.5 bg-resq-900 hover:bg-resq-800 text-resq-300 hover:text-resq-100 border border-resq-700 uppercase tracking-wider cursor-pointer transition"
+              >
+                Keep Incident
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteEmergency}
+                disabled={isDeleting}
+                className="px-3.5 py-1.5 bg-ops-red hover:bg-rose-600 disabled:opacity-50 text-white font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+              >
+                {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                <span>{isDeleting ? 'Purging...' : 'Purge Record'}</span>
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* Add Auxiliary Ambulance & Driver Modal */}
       {showAddAmbModal && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 backdrop-blur-xs">
-          <div className="glass-panel border border-white/20 rounded-3xl max-w-md w-full p-6 space-y-4 shadow-2xl text-xs animate-in zoom-in-95">
-            <div className="flex justify-between items-center border-b border-white/10 pb-3">
+        <div className="fixed inset-0 bg-black/85 flex items-center justify-center p-4 z-50 backdrop-blur-xs font-sans">
+          <div className="ops-panel max-w-md w-full p-5 space-y-3.5 shadow-2xl text-xs animate-in zoom-in-95">
+            <div className="flex justify-between items-center border-b border-resq-800 pb-3">
               <div>
-                <h3 className="font-black text-white text-base flex items-center gap-2">
-                  <Truck className="w-5 h-5 text-rose-500" /> Register Dummy Ambulance & Driver
+                <h3 className="font-mono font-bold text-resq-100 text-sm uppercase tracking-wider flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-ops-teal" /> Register Auxiliary Fleet Asset
                 </h3>
-                <p className="text-[11px] text-slate-400">
-                  Instantly creates a new vehicle on the Pune map and registers driver credentials in SQLite.
+                <p className="text-[10px] text-resq-400 font-mono mt-0.5">
+                  Provisions vehicle coordinates and driver authentication in SQLite
                 </p>
               </div>
               <button
                 onClick={() => setShowAddAmbModal(false)}
-                className="text-slate-400 hover:text-white text-base font-bold cursor-pointer"
+                className="text-resq-400 hover:text-resq-100 font-mono text-sm px-2 py-1 cursor-pointer"
               >
                 ✕
               </button>
@@ -1002,13 +2678,14 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   if (res.success) {
                     toast({
                       type: 'success',
-                      title: 'Ambulance Registered',
-                      message: `Ambulance ${newAmbCode} & Driver ${newDriverUser} successfully added to database!`,
+                      title: 'Asset Provisioned',
+                      message: `Ambulance ${newAmbCode} & Operator ${newDriverUser} committed to database!`,
                     });
+                    logActivity('ASSIGN', `Registered auxiliary unit ${newAmbCode} (${newAmbType}) at ${newStationNode}`);
                     setShowAddAmbModal(false);
                     refreshData();
                   } else {
-                    toast({ type: 'error', title: 'Registration Failed', message: res.error || 'Failed to create ambulance' });
+                    toast({ type: 'error', title: 'Provisioning Failed', message: res.error || 'Failed to create ambulance' });
                   }
                 } catch (err) {
                   toast({ type: 'error', title: 'Server Error', message: 'Network or server error creating ambulance' });
@@ -1016,26 +2693,26 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   setCreatingAmb(false);
                 }
               }}
-              className="space-y-3"
+              className="space-y-3 font-mono text-xs"
             >
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">Ambulance Code</label>
+                  <label className="text-resq-400 text-[10px] uppercase block mb-1">Asset Code</label>
                   <input
                     type="text"
                     value={newAmbCode}
                     onChange={(e) => setNewAmbCode(e.target.value)}
-                    className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                    className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                     required
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">License Plate</label>
+                  <label className="text-resq-400 text-[10px] uppercase block mb-1">Plate Number</label>
                   <input
                     type="text"
                     value={newVehNum}
                     onChange={(e) => setNewVehNum(e.target.value)}
-                    className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                    className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                     required
                   />
                 </div>
@@ -1043,11 +2720,11 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">Ambulance Type</label>
+                  <label className="text-resq-400 text-[10px] uppercase block mb-1">Hardware Tier</label>
                   <select
                     value={newAmbType}
                     onChange={(e) => setNewAmbType(e.target.value)}
-                    className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white bg-slate-900"
+                    className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                   >
                     <option value="ALS">ALS (Advanced Life Support)</option>
                     <option value="BLS">BLS (Basic Life Support)</option>
@@ -1055,11 +2732,11 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   </select>
                 </div>
                 <div>
-                  <label className="font-bold text-slate-300 block mb-1">Station Node in Pune</label>
+                  <label className="text-resq-400 text-[10px] uppercase block mb-1">Staging Node</label>
                   <select
                     value={newStationNode}
                     onChange={(e) => setNewStationNode(e.target.value)}
-                    className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white bg-slate-900"
+                    className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                   >
                     <option value="N01">N01 - Shivajinagar</option>
                     <option value="N02">N02 - Deccan Gymkhana</option>
@@ -1077,71 +2754,71 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 </div>
               </div>
 
-              <div className="border-t border-white/10 pt-2 space-y-2">
-                <span className="font-bold text-rose-400 block text-[11px] uppercase">
-                  Linked Driver & Login Account:
+              <div className="border-t border-resq-800 pt-2 space-y-2">
+                <span className="text-ops-teal block text-[10px] uppercase tracking-wider font-bold">
+                  Operator Credentials & Auth:
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="font-bold text-slate-300 block mb-1">Driver Full Name</label>
+                    <label className="text-resq-400 text-[10px] uppercase block mb-1">Operator Name</label>
                     <input
                       type="text"
                       value={newDriverName}
                       onChange={(e) => setNewDriverName(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                      className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                       required
                     />
                   </div>
                   <div>
-                    <label className="font-bold text-slate-300 block mb-1">Driver Phone</label>
+                    <label className="text-resq-400 text-[10px] uppercase block mb-1">Radio / Phone</label>
                     <input
                       type="text"
                       value={newDriverPhone}
                       onChange={(e) => setNewDriverPhone(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                      className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="font-bold text-slate-300 block mb-1">Driver Username</label>
+                    <label className="text-resq-400 text-[10px] uppercase block mb-1">Callsign / User</label>
                     <input
                       type="text"
                       value={newDriverUser}
                       onChange={(e) => setNewDriverUser(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                      className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                       required
                     />
                   </div>
                   <div>
-                    <label className="font-bold text-slate-300 block mb-1">Login Password</label>
+                    <label className="text-resq-400 text-[10px] uppercase block mb-1">Access Pass</label>
                     <input
                       type="password"
                       value={newDriverPass}
                       onChange={(e) => setNewDriverPass(e.target.value)}
-                      className="w-full glass-card border border-white/10 rounded-xl p-2.5 text-xs text-white"
+                      className="w-full bg-resq-950 border border-resq-800 p-2 text-xs text-resq-100"
                       required
                     />
                   </div>
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-white/10">
+              <div className="flex justify-end gap-2 pt-3 border-t border-resq-800 font-mono text-xs">
                 <button
                   type="button"
                   onClick={() => setShowAddAmbModal(false)}
-                  className="px-4 py-2 text-slate-400 hover:text-white rounded-xl text-xs font-semibold cursor-pointer"
+                  className="px-3 py-1.5 text-resq-400 hover:text-resq-100 bg-resq-900 border border-resq-700 uppercase tracking-wider cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingAmb}
-                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white font-bold rounded-xl text-xs shadow-lg flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-1.5 bg-ops-teal hover:bg-emerald-500 text-resq-950 font-bold uppercase tracking-wider flex items-center gap-1.5 cursor-pointer"
                 >
                   <Truck className="w-3.5 h-3.5" />
-                  {creatingAmb ? 'Saving...' : 'Save to Database & Map'}
+                  {creatingAmb ? 'Provisioning...' : 'Commit Unit'}
                 </button>
               </div>
             </form>

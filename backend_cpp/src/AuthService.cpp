@@ -3,24 +3,42 @@
 #include <iomanip>
 #include <cstdlib>
 #include <cstring>
-#include <windows.h>    // For GetTickCount, SYSTEMTIME
-#include <wincrypt.h>   // For CryptGenRandom
+#include <ctime>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <wincrypt.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 AuthService::AuthService(int expiryHours) : tokenExpiryHours(expiryHours) {}
 
 std::string AuthService::generateToken() {
-    // Use Windows CryptGenRandom for cryptographically random bytes
     unsigned char buf[16] = {0};
+#ifdef _WIN32
     HCRYPTPROV hProv = 0;
     if (CryptAcquireContext(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT)) {
         CryptGenRandom(hProv, sizeof(buf), buf);
         CryptReleaseContext(hProv, 0);
     } else {
-        // Fallback: combine time + rand (not crypto-secure, fine for prototype)
         srand((unsigned)time(nullptr) ^ GetTickCount());
         for (int i = 0; i < 16; ++i)
             buf[i] = (unsigned char)(rand() & 0xFF);
     }
+#else
+    // Linux: read from /dev/urandom (cryptographically secure)
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        read(fd, buf, sizeof(buf));
+        close(fd);
+    } else {
+        srand((unsigned)time(nullptr) ^ (unsigned)getpid());
+        for (int i = 0; i < 16; ++i)
+            buf[i] = (unsigned char)(rand() & 0xFF);
+    }
+#endif
     std::ostringstream oss;
     for (int i = 0; i < 16; ++i)
         oss << std::hex << std::setw(2) << std::setfill('0') << (int)buf[i];
