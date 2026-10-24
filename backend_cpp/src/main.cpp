@@ -1026,9 +1026,12 @@ int main() {
     // =========================================================================
     //  START SERVER
     // =========================================================================
-    const int PORT = 8080;
-    std::cout << "Server: http://localhost:" << PORT << "\n"
-              << "Health: http://localhost:" << PORT << "/api/health\n\n"
+    // ── Port: read from environment (Render sets PORT automatically) ─────────
+    const char* portEnv = std::getenv("PORT");
+    const int PORT = (portEnv && portEnv[0] != '\0') ? std::atoi(portEnv) : 8080;
+
+    std::cout << "Server: http://0.0.0.0:" << PORT << "\n"
+              << "Health: http://0.0.0.0:" << PORT << "/api/health\n\n"
               << "Staff login:  dispatch  / dispatch123\n"
               << "Admin login:  admin     / admin123\n"
               << "Driver login: driver_rahul / driver123\n\n"

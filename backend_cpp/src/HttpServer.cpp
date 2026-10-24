@@ -185,9 +185,16 @@ void HttpServer::handleClient(SOCKET client) {
     char buf[4096];
     int  n;
 
-    // Set recv timeout: 5 seconds
+    // Set recv timeout: 5 seconds (platform-specific struct)
+#ifdef _WIN32
     DWORD timeout = 5000;
     setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
+#else
+    struct timeval timeout;
+    timeout.tv_sec  = 5;
+    timeout.tv_usec = 0;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+#endif
 
     while (true) {
         n = recv(client, buf, sizeof(buf), 0);
