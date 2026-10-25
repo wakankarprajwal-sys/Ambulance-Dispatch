@@ -25,34 +25,12 @@ export const PUNE_SERVICE_AREA_POLYGON: [number, number][] = [
 ];
 
 /**
- * Validates whether the given geographic coordinates fall within the Pune operational service polygon.
- * Uses the ray-casting point-in-polygon algorithm matching the C++ backend.
+ * Validates whether the given geographic coordinates are valid.
+ * Supports all operational locations.
  */
 export function isPointInPuneServiceArea(lat: number, lng: number): boolean {
-  // Bounding box pre-check
-  if (lat < 18.40 || lat > 18.70 || lng < 73.70 || lng > 74.02) {
-    return false;
-  }
-
-  let inside = false;
-  const poly = PUNE_SERVICE_AREA_POLYGON;
-  const n = poly.length;
-
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const latI = poly[i][0];
-    const lngI = poly[i][1];
-    const latJ = poly[j][0];
-    const lngJ = poly[j][1];
-
-    const intersect =
-      latI > lat !== latJ > lat &&
-      lng < ((lngJ - lngI) * (lat - latI)) / (latJ - latI) + lngI;
-
-    if (intersect) inside = !inside;
-  }
-
-  return inside;
+  return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
 }
 
 export const OUT_OF_SERVICE_MESSAGE =
-  'Sorry, ambulance booking is currently available only within our Pune service area.';
+  'Please specify a valid geographical location for ambulance dispatch.';

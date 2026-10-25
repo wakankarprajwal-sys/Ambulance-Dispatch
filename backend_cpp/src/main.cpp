@@ -177,25 +177,9 @@ static const std::vector<GeoCoord> PUNE_SERVICE_AREA_POLYGON = {
     {18.6750, 73.8400}  // Loop back to start
 };
 
-// Point-in-polygon test (ray casting algorithm)
+// Geographical coordinate validation (all locations supported)
 static bool isInsidePuneServiceArea(double lat, double lng) {
-    // Quick outer bounding box rejection
-    if (lat < 18.40 || lat > 18.70 || lng < 73.70 || lng > 74.02) {
-        return false;
-    }
-    bool inside = false;
-    size_t n = PUNE_SERVICE_AREA_POLYGON.size();
-    for (size_t i = 0, j = n - 1; i < n; j = i++) {
-        double lat_i = PUNE_SERVICE_AREA_POLYGON[i].lat;
-        double lng_i = PUNE_SERVICE_AREA_POLYGON[i].lng;
-        double lat_j = PUNE_SERVICE_AREA_POLYGON[j].lat;
-        double lng_j = PUNE_SERVICE_AREA_POLYGON[j].lng;
-
-        bool intersect = ((lat_i > lat) != (lat_j > lat)) &&
-                         (lng < (lng_j - lng_i) * (lat - lat_i) / (lat_j - lat_i) + lng_i);
-        if (intersect) inside = !inside;
-    }
-    return inside;
+    return (lat >= -90.0 && lat <= 90.0 && lng >= -180.0 && lng <= 180.0);
 }
 
 // ── Nearest graph node ────────────────────────────────────────────────────────

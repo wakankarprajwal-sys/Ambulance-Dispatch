@@ -479,8 +479,8 @@ export const PatientPortal: React.FC = () => {
               ← Back to Home
             </button>
             <div className="flex items-center gap-2">
-              <span className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${isInsideServiceArea ? 'text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800' : 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/60 border-rose-200 dark:border-rose-800'}`}>
-                {isInsideServiceArea ? '✓ Inside Pune Service Area' : '⚠ Outside Pune Service Area'}
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-full border text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border-teal-200 dark:border-teal-800">
+                ✓ Ready for Dispatch
               </span>
               <span className="hidden sm:inline-block text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700">
                 Live CAD Intake
@@ -536,8 +536,8 @@ export const PatientPortal: React.FC = () => {
                       {address || `${location[0].toFixed(5)}, ${location[1].toFixed(5)}`}
                     </div>
                   </div>
-                  <div className={`px-2 py-0.5 rounded-md text-[10px] font-bold flex-shrink-0 ${isInsideServiceArea ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300' : 'bg-rose-100 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'}`}>
-                    {isInsideServiceArea ? 'Active Service Grid' : 'Out of Boundary'}
+                  <div className="px-2 py-0.5 rounded-md text-[10px] font-bold flex-shrink-0 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
+                    Active Dispatch Sector
                   </div>
                 </div>
               </div>

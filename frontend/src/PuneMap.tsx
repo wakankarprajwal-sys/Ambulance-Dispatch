@@ -606,7 +606,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
           <strong style="color:#dc2626;font-size:13px;display:block;margin-bottom:4px">Pickup Location Pin</strong>
           <div style="color:${isDark ? '#94a3b8' : '#475569'}">${isDraggableMarker ? 'Drag marker to adjust exact pickup gate.' : 'Current incident location.'}</div>
           <div style="font-family:monospace;font-size:11px;color:${isDark ? '#cbd5e1' : '#6b7280'};margin-top:4px">${selectedLocation[0].toFixed(5)}, ${selectedLocation[1].toFixed(5)}</div>
-          <div style="font-weight:700;margin-top:4px;${isSelectedInside ? 'color:#10b981' : 'color:#ef4444'}">${isSelectedInside ? '✓ Inside Pune Service Area' : '✕ Outside Supported Area'}</div>
+          <div style="font-weight:700;margin-top:4px;color:#10b981">✓ Verified Dispatch Location</div>
         </div>`;
         infoWindow.setContent(html);
         infoWindow.open(map, m as any);
