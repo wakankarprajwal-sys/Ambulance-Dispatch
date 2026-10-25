@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { Geolocation } from '@capacitor/geolocation';
+import { Capacitor } from '@capacitor/core';
 import { api } from './api';
 import { PuneMap } from './PuneMap';
 import { searchPunePlaces, reverseGeocodePune } from './placesService';
@@ -150,44 +152,63 @@ export const PatientPortal: React.FC = () => {
     return () => clearInterval(interval);
   }, [activeEmergencyId]);
 
-  const requestGPS = () => {
-    if (!('geolocation' in navigator)) {
-      toast({ type: 'error', title: 'GPS Unavailable', message: 'Geolocation is not supported by your browser.' });
-      return;
-    }
-
+  const requestGPS = async () => {
     setGpsLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setLocation([lat, lng]);
-        setLocationFromGPS(true);
 
-        const inside = isPointInPuneServiceArea(lat, lng);
-        setIsInsideServiceArea(inside);
+    try {
+      let lat: number;
+      let lng: number;
 
-        try {
-          const geo = await reverseGeocodePune(lat, lng);
-          setAddress(geo.address);
-          setSearchQuery(geo.name);
-        } catch {
-          setAddress(`GPS Location (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+      if (Capacitor.isNativePlatform()) {
+        const perm = await Geolocation.checkPermissions();
+        if (perm.location !== 'granted') {
+          const req = await Geolocation.requestPermissions();
+          if (req.location !== 'granted') {
+            setGpsLoading(false);
+            toast({ type: 'error', title: 'Location Permission Needed', message: 'Please allow location permission in Android settings to locate you accurately.' });
+            return;
+          }
         }
-
-        if (!inside) {
-          toast({ type: 'error', title: 'Outside Service Area', message: OUT_OF_SERVICE_MESSAGE });
-        } else {
-          toast({ type: 'success', title: 'Location Verified', message: 'Current GPS location acquired inside Pune service grid.' });
+        const pos = await Geolocation.getCurrentPosition({ enableHighAccuracy: true, timeout: 10000 });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      } else {
+        if (!('geolocation' in navigator)) {
+          setGpsLoading(false);
+          toast({ type: 'error', title: 'GPS Unavailable', message: 'Geolocation is not supported by your browser.' });
+          return;
         }
-        setGpsLoading(false);
-      },
-      () => {
-        setGpsLoading(false);
-        toast({ type: 'error', title: 'GPS Access Denied', message: 'Please search your address or tap directly on the map.' });
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, { enableHighAccuracy: true, timeout: 8000 });
+        });
+        lat = pos.coords.latitude;
+        lng = pos.coords.longitude;
+      }
+
+      setLocation([lat, lng]);
+      setLocationFromGPS(true);
+
+      const inside = isPointInPuneServiceArea(lat, lng);
+      setIsInsideServiceArea(inside);
+
+      try {
+        const geo = await reverseGeocodePune(lat, lng);
+        setAddress(geo.address);
+        setSearchQuery(geo.name);
+      } catch {
+        setAddress(`GPS Location (${lat.toFixed(5)}, ${lng.toFixed(5)})`);
+      }
+
+      if (!inside) {
+        toast({ type: 'error', title: 'Outside Service Area', message: OUT_OF_SERVICE_MESSAGE });
+      } else {
+        toast({ type: 'success', title: 'Location Verified', message: 'Current GPS location acquired inside Pune service grid.' });
+      }
+    } catch {
+      toast({ type: 'error', title: 'GPS Access Denied', message: 'Please search your address or tap directly on the map.' });
+    } finally {
+      setGpsLoading(false);
+    }
   };
 
   const handleSelectPlace = (place: PlaceSuggestion) => {

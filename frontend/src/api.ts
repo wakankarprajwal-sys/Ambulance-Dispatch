@@ -8,10 +8,21 @@
  * 3. Fallback to http://localhost:8080/api for local desktop dev.
  */
 
+import { Capacitor } from '@capacitor/core';
+
 // Default production Render backend fallback if no environment variable is provided at build time
 const DEFAULT_PROD_API_BASE = 'https://ambulance-dispatch-3.onrender.com/api';
 
 export const getApiBaseUrl = (): string => {
+  // If running inside Capacitor Android app, ALWAYS target the production Render cloud backend
+  if (Capacitor.isNativePlatform()) {
+    const envUrl = import.meta.env.VITE_API_BASE_URL;
+    if (envUrl && envUrl.trim() !== '') {
+      return envUrl.replace(/\/+$/, '');
+    }
+    return DEFAULT_PROD_API_BASE;
+  }
+
   const envUrl = import.meta.env.VITE_API_BASE_URL;
   if (envUrl && envUrl.trim() !== '') {
     return envUrl.replace(/\/+$/, '');

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { api } from './api';
 import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
@@ -23,9 +24,11 @@ function MissionClock() {
 export const App: React.FC = () => {
   const queryParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const urlMode = queryParams.get('mode') || queryParams.get('app');
-  const isDedicatedPatientApp = urlMode === 'patient' || urlMode === 'sos' || urlMode === 'assistance';
+  // On native Android app, default directly to dedicated patient SOS app
+  const isDedicatedPatientApp = Capacitor.isNativePlatform() || urlMode === 'patient' || urlMode === 'sos' || urlMode === 'assistance';
 
   const [role, setRole] = useState<'patient' | 'dispatcher' | 'driver'>(() => {
+    if (Capacitor.isNativePlatform()) return 'patient';
     if (urlMode === 'dispatcher' || urlMode === 'dispatch' || urlMode === 'cad') return 'dispatcher';
     if (urlMode === 'driver') return 'driver';
     return 'patient';
