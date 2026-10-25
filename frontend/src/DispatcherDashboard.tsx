@@ -35,6 +35,9 @@ import {
   Trash2,
   MapPin,
   Send,
+  Copy,
+  ExternalLink,
+  Check,
 } from 'lucide-react';
 import {
   calculateTrafficAwareRoute,
@@ -138,6 +141,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [locPhoneInput, setLocPhoneInput] = useState('');
   const [isSendingLocReq, setIsSendingLocReq] = useState(false);
   const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
+  const [lastCreatedShareUrl, setLastCreatedShareUrl] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [activeSharedBeacon, setActiveSharedBeacon] = useState<{
     lat: number;
     lng: number;
@@ -657,6 +662,9 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       const res = await api.sendLocationRequest(token, raw, eid);
 
       if (res.success) {
+        if (res.shareUrl) {
+          setLastCreatedShareUrl(res.shareUrl);
+        }
         toast({
           type: 'success',
           title: 'Location Link Dispatched',
@@ -2037,6 +2045,41 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                     Sends a consent-based location link via SMS. Recipient must tap&nbsp;
                     <strong className="text-resq-400">Share My Location</strong> before coordinates are shared.
                   </p>
+
+                  {/* Generated Link Banner for instant testing / fallback copy */}
+                  {lastCreatedShareUrl && (
+                    <div className="bg-ops-teal/10 border border-ops-teal/40 p-2 space-y-1.5 animate-in fade-in duration-200">
+                      <div className="flex items-center justify-between text-[10px] font-mono font-bold text-ops-teal">
+                        <span>🔗 LOCATION SHARING LINK</span>
+                        <span className="text-[9px] text-resq-400">Expires in 15m</span>
+                      </div>
+                      <div className="bg-resq-950 p-1.5 border border-resq-800 text-[10px] font-mono text-resq-300 break-all select-all">
+                        {lastCreatedShareUrl}
+                      </div>
+                      <div className="flex gap-1.5 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(lastCreatedShareUrl);
+                            setCopiedLink(true);
+                            setTimeout(() => setCopiedLink(false), 2000);
+                          }}
+                          className="flex-1 bg-resq-900 hover:bg-resq-800 text-ops-teal border border-resq-700 py-1 px-2 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 cursor-pointer transition"
+                        >
+                          {copiedLink ? <Check className="w-3 h-3 text-ops-teal" /> : <Copy className="w-3 h-3" />}
+                          {copiedLink ? 'Copied!' : 'Copy Link'}
+                        </button>
+                        <a
+                          href={lastCreatedShareUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="bg-ops-teal hover:bg-emerald-500 text-resq-950 py-1 px-2 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 transition"
+                        >
+                          <ExternalLink className="w-3 h-3" /> Open
+                        </a>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Recent location requests list */}
                   {recentLocRequests.length > 0 && (
