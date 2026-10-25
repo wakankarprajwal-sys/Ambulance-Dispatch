@@ -1,11 +1,10 @@
-// ResQGrid Mobile PWA Service Worker (Safe Caching Policy)
-// Version 1.0.0
-const CACHE_NAME = 'resqgrid-shell-v1';
+// ResQGrid Mobile PWA Service Worker (Network-First Navigation Policy)
+// Version 2.0.0
+const CACHE_NAME = 'resqgrid-shell-v2';
 
-// Static assets safe for offline caching (App Shell only)
+// Static assets safe for offline fallback
 const PRECACHE_ASSETS = [
   '/',
-  '/index.html',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.svg',
@@ -13,13 +12,7 @@ const PRECACHE_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(PRECACHE_ASSETS).catch((err) => {
-        console.warn('[SW] Precache non-critical warning:', err);
-      });
-    }).then(() => self.skipWaiting())
-  );
+  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
@@ -28,6 +21,7 @@ self.addEventListener('activate', (event) => {
       return Promise.all(
         keys.map((key) => {
           if (key !== CACHE_NAME) {
+            console.log('[SW] Purging old cache:', key);
             return caches.delete(key);
           }
         })
@@ -40,50 +34,40 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
   // 1. STRICT PRIVACY & SAFETY: Never cache API requests, auth calls, or emergency dispatch endpoints!
-  // Live emergency telemetry must NEVER be served stale!
   if (url.pathname.startsWith('/api') || url.port === '8080') {
     return; // Pass through directly to network
   }
 
-  // 2. Also pass through tile requests or external routing calls if desired
-  if (url.hostname.includes('tile.openstreetmap.org') || url.hostname.includes('router.project-osrm.org')) {
-    // Network-first for map tiles with graceful fallback
+  // 2. Navigation requests (HTML pages like /, /dispatcher, /driver): NETWORK FIRST
+  if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request))
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return networkResponse;
+        })
+        .catch(() => {
+          return caches.match(event.request).then((cached) => cached || caches.match('/'));
+        })
     );
     return;
   }
 
-  // 3. App Shell Static Assets (Cache-first with network fallback)
+  // 3. Static assets with hashed filenames (scripts, styles): Cache-first with network fallback
   if (event.request.method === 'GET') {
     event.respondWith(
-      caches.match(event.request).then((cachedResponse) => {
-        if (cachedResponse) {
-          // Fetch updated version in background (stale-while-revalidate for static shell)
-          fetch(event.request).then((networkResponse) => {
-            if (networkResponse && networkResponse.status === 200) {
-              caches.open(CACHE_NAME).then((cache) => cache.put(event.request, networkResponse));
-            }
-          }).catch(() => {});
-          return cachedResponse;
-        }
-
-        return fetch(event.request).then((networkResponse) => {
-          if (!networkResponse || networkResponse.status !== 200 || networkResponse.type !== 'basic') {
-            return networkResponse;
+      fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.status === 200) {
+            const clone = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           }
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
           return networkResponse;
-        }).catch(() => {
-          // If offline and requesting navigation, return index.html shell
-          if (event.request.mode === 'navigate') {
-            return caches.match('/index.html');
-          }
-        });
-      })
+        })
+        .catch(() => caches.match(event.request))
     );
   }
 });

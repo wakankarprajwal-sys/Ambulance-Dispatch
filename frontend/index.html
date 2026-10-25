@@ -37,11 +37,12 @@
       })();
     </script>
     <script>
-      // Register PWA Service Worker
+      // Register PWA Service Worker with immediate update check
       if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
         window.addEventListener('load', () => {
           navigator.serviceWorker.register('/sw.js').then((reg) => {
-            console.log('[PWA] Service Worker registered in scope:', reg.scope);
+            reg.update();
+            console.log('[PWA] Service Worker registered and updated:', reg.scope);
           }).catch((err) => {
             console.warn('[PWA] Service Worker registration failed:', err);
           });
