@@ -1246,13 +1246,48 @@ int main() {
             }
 
             std::string eid = rec["emergency_id"].is_null() ? "" : rec["emergency_id"].get<std::string>();
-            db.addAuditLog(eid.empty() ? reqId : eid,
-                           "LOCATION_CONSENT_RECEIVED", "PATIENT",
-                           "Lat: " + std::to_string(lat) + " Lng: " + std::to_string(lng) + " Acc: " + std::to_string(acc) + "m");
+            std::string phone = rec["recipient_phone"].is_null() ? "" : rec["recipient_phone"].get<std::string>();
+            std::string nodeId = nearestNode(ems.getGraph(), lat, lng);
+
+            std::ostringstream coordOss;
+            coordOss << std::fixed << std::setprecision(5) << lat << ", " << lng << " (GPS ±" << (int)acc << "m)";
+            std::string formattedGps = coordOss.str();
+
+            if (!eid.empty()) {
+                // Attach GPS coordinates directly to existing incident
+                db.updateEmergencyLocation(eid, lat, lng, nodeId, "GPS: " + formattedGps);
+                db.addStatusHistory(eid, 0, "PENDING", "GPS coordinates received from recipient link (" + formattedGps + ")", "PATIENT");
+                db.addAuditLog(eid, "LOCATION_CONSENT_RECEIVED", "PATIENT", "Updated location to: " + formattedGps);
+            } else {
+                // Auto-promote consented SMS location into a live incident in the Dispatcher Queue
+                eid = generateEmergencyId();
+                std::string patientName = phone.empty() ? ("Caller " + reqId) : ("Caller " + phone);
+                std::string addr = "GPS: " + formattedGps;
+                std::string addInfo = "Auto-created from SMS location link (" + reqId + ")";
+
+                int dbId = db.createEmergencyRequest(
+                    eid, patientName, phone, lat, lng,
+                    addr, true, nodeId, "TRAUMA", "HIGH",
+                    addInfo, "SMS_LINK"
+                );
+
+                if (dbId > 0) {
+                    Patient patient(dbId, patientName, lat, lng,
+                                   stringToEmergencyType("TRAUMA"), stringToSeverity("HIGH"),
+                                   phone, addr, true);
+                    ems.submitRequest(patient, RequestSource::APP);
+
+                    db.addStatusHistory(eid, dbId, "PENDING", "Auto-created from verified SMS live location link", "SMS_SYSTEM");
+                    db.linkEmergencyToLocationRequest(reqId, eid);
+                    db.addAuditLog(eid, "EMERGENCY_CREATED_FROM_SMS", "PATIENT", "Created incident from location request " + reqId);
+                    std::cout << "[REST API] Promoted SMS location into Incident Queue: " << eid << " at Node " << nodeId << "\n";
+                }
+            }
 
             ok(res, {
                 {"success", true},
                 {"requestId", reqId},
+                {"emergencyId", eid},
                 {"message", "Thank you. Your precise location has been delivered securely to the Pune emergency dispatcher."}
             });
         } catch(const json::exception& e) {

@@ -143,6 +143,12 @@ public:
     bool   recordLocationConsent(const std::string& requestId,
                                  double lat, double lng, double accuracy);
     bool   markLocationRequestOpened(const std::string& requestId);
+    bool   linkEmergencyToLocationRequest(const std::string& requestId,
+                                         const std::string& emergencyId);
+    bool   updateEmergencyLocation(const std::string& emergencyId,
+                                   double lat, double lng,
+                                   const std::string& nearestNode,
+                                   const std::string& address);
 
     // ── Stats ────────────────────────────────────────────────────────────────
     json   getSystemStats();

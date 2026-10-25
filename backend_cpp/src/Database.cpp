@@ -791,3 +791,28 @@ bool Database::markLocationRequestOpened(const std::string& requestId) {
     sqlite3_bind_text(stmt.get(), 1, requestId.c_str(), -1, SQLITE_TRANSIENT);
     return sqlite3_step(stmt.get()) == SQLITE_DONE;
 }
+
+bool Database::linkEmergencyToLocationRequest(const std::string& requestId,
+                                              const std::string& emergencyId) {
+    SQLiteStatement stmt(prepare(
+        "UPDATE location_requests SET emergency_id=? WHERE request_id=?;"));
+    sqlite3_bind_text(stmt.get(), 1, emergencyId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 2, requestId.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
+bool Database::updateEmergencyLocation(const std::string& emergencyId,
+                                       double lat, double lng,
+                                       const std::string& nearestNode,
+                                       const std::string& address) {
+    SQLiteStatement stmt(prepare(
+        "UPDATE emergency_requests SET latitude=?, longitude=?, location_from_gps=1, "
+        "nearest_node=?, address=? WHERE emergency_id=?;"));
+    sqlite3_bind_double(stmt.get(), 1, lat);
+    sqlite3_bind_double(stmt.get(), 2, lng);
+    sqlite3_bind_text(stmt.get(), 3, nearestNode.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 4, address.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 5, emergencyId.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
