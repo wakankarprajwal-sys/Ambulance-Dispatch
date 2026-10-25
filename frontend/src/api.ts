@@ -31,17 +31,14 @@ export const getApiBaseUrl = (): string => {
   if (typeof window !== 'undefined' && window.location) {
     const hostname = window.location.hostname;
 
-    // Local development on loopback
+    // Only route to local development server when explicitly on loopback
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
       return 'http://localhost:8080/api';
     }
 
-    // Local mobile dev targeting host PC's Wi-Fi / LAN IP (e.g. 192.168.x.x:5173 or 10.x.x.x:5173)
-    if (/^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)/.test(hostname)) {
-      return `http://${hostname}:8080/api`;
-    }
-
-    // If deployed on Vercel or any other remote HTTPS domain without env var
+    // Remote domain (e.g. Vercel) or mobile device browsing on LAN:
+    // ALWAYS use the live Render production backend so operations continue seamlessly
+    // even if the laptop or local dev server is powered off.
     return DEFAULT_PROD_API_BASE;
   }
 
@@ -49,11 +46,19 @@ export const getApiBaseUrl = (): string => {
 };
 
 export const getApiBase = (): string => getApiBaseUrl();
-export const API_BASE = getApiBaseUrl();
+
+export function resolveUrl(pathOrUrl: string): string {
+  if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) {
+    return pathOrUrl;
+  }
+  const base = getApiBaseUrl();
+  const cleanPath = pathOrUrl.startsWith('/') ? pathOrUrl.slice(1) : pathOrUrl;
+  return `${base}/${cleanPath}`;
+}
 
 // Safe fetch wrapper with timeout and connection error normalization
 async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs = 8000): Promise<any> {
-  const url = pathOrUrl.startsWith('http') ? pathOrUrl : `${getApiBaseUrl()}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+  const url = resolveUrl(pathOrUrl);
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -94,28 +99,28 @@ async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs
 
 export const api = {
   // Public
-  getHealth: () => safeFetch(`${API_BASE}/health`, {}, 4000),
+  getHealth: () => safeFetch('/health', {}, 4000),
 
   createEmergency: (data: any) =>
-    safeFetch(`${API_BASE}/emergencies`, {
+    safeFetch('/emergencies', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     }),
 
   trackEmergency: (id: string) =>
-    safeFetch(`${API_BASE}/emergencies/${id}`),
+    safeFetch(`/emergencies/${id}`),
 
   // Auth
   loginStaff: (credentials: any) =>
-    safeFetch(`${API_BASE}/auth/login`, {
+    safeFetch('/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
     }),
 
   loginDriver: (credentials: any) =>
-    safeFetch(`${API_BASE}/auth/driver-login`, {
+    safeFetch('/auth/driver-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(credentials),
@@ -123,17 +128,17 @@ export const api = {
 
   // Dispatcher & Staff
   getEmergencies: (token: string, filter?: string) =>
-    safeFetch(`${API_BASE}/emergencies${filter ? `?filter=${filter}` : ''}`, {
+    safeFetch(`/emergencies${filter ? `?filter=${filter}` : ''}`, {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   getAmbulances: (token: string, availableOnly = false) =>
-    safeFetch(`${API_BASE}/ambulances${availableOnly ? '/available' : ''}`, {
+    safeFetch(`/ambulances${availableOnly ? '/available' : ''}`, {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   createAmbulance: (token: string, data: any) =>
-    safeFetch(`${API_BASE}/ambulances`, {
+    safeFetch('/ambulances', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -143,27 +148,27 @@ export const api = {
     }),
 
   getHospitals: (token: string) =>
-    safeFetch(`${API_BASE}/hospitals`, {
+    safeFetch('/hospitals', {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   getStats: (token: string) =>
-    safeFetch(`${API_BASE}/stats`, {
+    safeFetch('/stats', {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   getAnalytics: (token: string) =>
-    safeFetch(`${API_BASE}/analytics`, {
+    safeFetch('/analytics', {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   getRecommendation: (token: string, emergencyId: string) =>
-    safeFetch(`${API_BASE}/dispatch/recommend/${emergencyId}`, {
+    safeFetch(`/dispatch/recommend/${emergencyId}`, {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   assignAmbulance: (token: string, data: any) =>
-    safeFetch(`${API_BASE}/dispatch/assign`, {
+    safeFetch('/dispatch/assign', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -173,7 +178,7 @@ export const api = {
     }),
 
   updateStatus: (token: string, emergencyId: string, status: string, note?: string) =>
-    safeFetch(`${API_BASE}/emergencies/${emergencyId}/status`, {
+    safeFetch(`/emergencies/${emergencyId}/status`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -183,7 +188,7 @@ export const api = {
     }),
 
   cancelEmergency: (token: string, emergencyId: string, reason: string) =>
-    safeFetch(`${API_BASE}/emergencies/${emergencyId}/cancel`, {
+    safeFetch(`/emergencies/${emergencyId}/cancel`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -193,7 +198,7 @@ export const api = {
     }),
 
   deleteEmergency: (token: string, emergencyId: string) =>
-    safeFetch(`${API_BASE}/emergencies/${emergencyId}`, {
+    safeFetch(`/emergencies/${emergencyId}`, {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -202,13 +207,13 @@ export const api = {
 
   // Helpline
   simulateIncomingCall: (token: string) =>
-    safeFetch(`${API_BASE}/helpline/simulate-call`, {
+    safeFetch('/helpline/simulate-call', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   createHelplineRequest: (token: string, data: any) =>
-    safeFetch(`${API_BASE}/helpline/create-request`, {
+    safeFetch('/helpline/create-request', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -219,12 +224,12 @@ export const api = {
 
   // Driver App
   getDriverAssignment: (token: string) =>
-    safeFetch(`${API_BASE}/drivers/me/assignment`, {
+    safeFetch('/drivers/me/assignment', {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
   updateDriverLocation: (token: string, latitude: number, longitude: number) =>
-    safeFetch(`${API_BASE}/drivers/me/location`, {
+    safeFetch('/drivers/me/location', {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
