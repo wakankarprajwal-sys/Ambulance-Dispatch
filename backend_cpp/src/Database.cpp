@@ -1,4 +1,4 @@
-﻿#include "../include/Database.h"
+#include "../include/Database.h"
 #include <sstream>
 #include <cstring>
 
@@ -269,6 +269,28 @@ void Database::createTables() {
             created_at     TEXT DEFAULT (datetime('now'))
         );
         CREATE INDEX IF NOT EXISTS idx_nl_eid ON notification_logs(emergency_id);
+    )");
+
+    exec(R"(
+        CREATE TABLE IF NOT EXISTS location_requests (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            request_id      TEXT UNIQUE NOT NULL,
+            token_hash      TEXT UNIQUE NOT NULL,
+            recipient_phone TEXT NOT NULL,
+            emergency_id    TEXT,
+            status          TEXT DEFAULT 'SENT',
+            latitude        REAL,
+            longitude       REAL,
+            accuracy        REAL,
+            opened_at       TEXT,
+            responded_at    TEXT,
+            expires_at      TEXT NOT NULL,
+            created_by      TEXT,
+            created_at      TEXT DEFAULT (datetime('now'))
+        );
+        CREATE INDEX IF NOT EXISTS idx_lr_thash ON location_requests(token_hash);
+        CREATE INDEX IF NOT EXISTS idx_lr_reqid ON location_requests(request_id);
+        CREATE INDEX IF NOT EXISTS idx_lr_status ON location_requests(status);
     )");
 
     std::cout << "[DB] All tables created/verified.\n";
@@ -703,4 +725,69 @@ json Database::getSystemStats() {
     auto r7 = query("SELECT COUNT(*) as n FROM emergency_requests WHERE status IN ('PENDING','AWAITING_DISPATCH');");
     stats["pending_requests"] = r7[0]["n"];
     return stats;
+}
+
+// ── Location Requests ─────────────────────────────────────────────────────────
+bool Database::createLocationRequest(const std::string& requestId,
+                                     const std::string& tokenHash,
+                                     const std::string& phone,
+                                     const std::string& emergencyId,
+                                     const std::string& expiresAt,
+                                     const std::string& createdBy) {
+    SQLiteStatement stmt(prepare(
+        "INSERT INTO location_requests (request_id, token_hash, recipient_phone, emergency_id, expires_at, created_by) "
+        "VALUES (?, ?, ?, ?, ?, ?);"));
+    sqlite3_bind_text(stmt.get(), 1, requestId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 2, tokenHash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 3, phone.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 4, emergencyId.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 5, expiresAt.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.get(), 6, createdBy.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
+json Database::getLocationRequestByTokenHash(const std::string& tokenHash) {
+    auto rows = query(
+        "SELECT id, request_id, recipient_phone, emergency_id, status, "
+        "expires_at, opened_at, responded_at, datetime('now') as now_time "
+        "FROM location_requests WHERE token_hash=?;", {tokenHash});
+    return rows.empty() ? json(nullptr) : rows[0];
+}
+
+json Database::getLocationRequestById(const std::string& requestId) {
+    auto rows = query(
+        "SELECT id, request_id, recipient_phone, emergency_id, status, "
+        "latitude, longitude, accuracy, opened_at, responded_at, expires_at, created_at, created_by, "
+        "CASE WHEN datetime('now') > expires_at AND status NOT IN ('RECEIVED','FAILED') THEN 1 ELSE 0 END as is_expired "
+        "FROM location_requests WHERE request_id=?;", {requestId});
+    return rows.empty() ? json(nullptr) : rows[0];
+}
+
+json Database::getActiveLocationRequests() {
+    return query(
+        "SELECT request_id, recipient_phone, emergency_id, status, "
+        "latitude, longitude, accuracy, opened_at, responded_at, expires_at, created_at, created_by, "
+        "CASE WHEN datetime('now') > expires_at AND status NOT IN ('RECEIVED','FAILED') THEN 'EXPIRED' ELSE status END as display_status "
+        "FROM location_requests ORDER BY id DESC LIMIT 50;");
+}
+
+bool Database::recordLocationConsent(const std::string& requestId,
+                                     double lat, double lng, double accuracy) {
+    SQLiteStatement stmt(prepare(
+        "UPDATE location_requests SET status='RECEIVED', latitude=?, longitude=?, accuracy=?, responded_at=datetime('now') "
+        "WHERE request_id=?;"));
+    sqlite3_bind_double(stmt.get(), 1, lat);
+    sqlite3_bind_double(stmt.get(), 2, lng);
+    sqlite3_bind_double(stmt.get(), 3, accuracy);
+    sqlite3_bind_text(stmt.get(), 4, requestId.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
+}
+
+bool Database::markLocationRequestOpened(const std::string& requestId) {
+    SQLiteStatement stmt(prepare(
+        "UPDATE location_requests SET status=CASE WHEN status='SENT' THEN 'OPENED' ELSE status END, "
+        "opened_at=COALESCE(opened_at, datetime('now')) "
+        "WHERE request_id=?;"));
+    sqlite3_bind_text(stmt.get(), 1, requestId.c_str(), -1, SQLITE_TRANSIENT);
+    return sqlite3_step(stmt.get()) == SQLITE_DONE;
 }

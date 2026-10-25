@@ -229,13 +229,42 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
-  updateDriverLocation: (token: string, latitude: number, longitude: number) =>
+  // Driver location telemetry broadcast (stub — backend endpoint optional)
+  updateDriverLocation: (token: string, lat: number, lng: number) =>
     safeFetch('/drivers/me/location', {
-      method: 'PATCH',
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ latitude: lat, longitude: lng }),
+    }),
+
+  // Location Sharing (SMS-based)
+  sendLocationRequest: (token: string, phone: string, emergencyId?: string) =>
+    safeFetch('/location-requests', {
+      method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ latitude, longitude }),
+      body: JSON.stringify({ phone, emergencyId: emergencyId || '' }),
+    }),
+
+  getLocationRequests: (token: string) =>
+    safeFetch('/location-requests', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  getLocationRequestById: (token: string, requestId: string) =>
+    safeFetch(`/location-requests/${requestId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  validateLocationToken: (token: string) =>
+    safeFetch(`/location-share/validate?token=${encodeURIComponent(token)}`),
+
+  submitLocationConsent: (data: { token: string; latitude: number; longitude: number; accuracy: number }) =>
+    safeFetch('/location-share/consent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
     }),
 };

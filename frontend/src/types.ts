@@ -58,11 +58,28 @@ export interface Hospital {
   node_id: string;
   phone: string;
   emergency_capable: number;
-  facilities?: Array<{
-    facility_name: string;
-    available_beds: number;
-    total_beds: number;
-  }>;
+  icu_beds_available?: number;
+  total_icu_beds?: number;
+  general_beds_available?: number;
+  total_general_beds?: number;
+}
+
+export interface LocationRequest {
+  id?: number;
+  request_id: string;
+  recipient_phone: string;
+  emergency_id?: string | null;
+  status: 'SENT' | 'OPENED' | 'RECEIVED' | 'EXPIRED' | 'FAILED';
+  display_status?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracy?: number | null;
+  opened_at?: string | null;
+  responded_at?: string | null;
+  expires_at: string;
+  created_at: string;
+  created_by?: string | null;
+  shareUrl?: string;
 }
 
 export interface DispatchRecommendation {

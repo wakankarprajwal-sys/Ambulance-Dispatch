@@ -33,6 +33,8 @@ import {
   Gauge,
   PlusCircle,
   Trash2,
+  MapPin,
+  Send,
 } from 'lucide-react';
 import {
   calculateTrafficAwareRoute,
@@ -132,6 +134,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
+  // Live Location Request state (SMS-based)
+  const [locPhoneInput, setLocPhoneInput] = useState('');
+  const [isSendingLocReq, setIsSendingLocReq] = useState(false);
+  const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
+  const [activeSharedBeacon, setActiveSharedBeacon] = useState<{
+    lat: number;
+    lng: number;
+    accuracy?: number;
+    phone?: string;
+    timestamp?: string;
+  } | null>(null);
+
   // Add dummy ambulance state
   const [showAddAmbModal, setShowAddAmbModal] = useState(false);
   const [newAmbCode, setNewAmbCode] = useState('');
@@ -173,12 +187,13 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const refreshData = async (silent = false) => {
     try {
       const serverFilter = filter === 'cancelled' ? 'all' : filter;
-      const [emg, amb, hosp, st, an] = await Promise.all([
+      const [emg, amb, hosp, st, an, locReqs] = await Promise.all([
         api.getEmergencies(token, serverFilter),
         api.getAmbulances(token),
         api.getHospitals(token),
         api.getStats(token),
         api.getAnalytics(token),
+        api.getLocationRequests(token).catch(() => []),
       ]);
 
       const rawEmergencies: any[] = emg || [];
@@ -197,7 +212,27 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       setHospitals(hosp || []);
       setStats(st || null);
       setAnalyticsData(an || null);
+      setRecentLocRequests(locReqs || []);
       setLastRefreshedAt(new Date().toLocaleTimeString());
+
+      // If any recent request has received location, surface latest beacon
+      if (locReqs && locReqs.length > 0) {
+        const received = locReqs.find((r: any) => r.status === 'RECEIVED' && r.latitude && r.longitude);
+        if (received) {
+          setActiveSharedBeacon((prev) => {
+            if (!prev || prev.lat !== received.latitude || prev.lng !== received.longitude) {
+              return {
+                lat: received.latitude,
+                lng: received.longitude,
+                accuracy: received.accuracy,
+                phone: received.recipient_phone,
+                timestamp: received.responded_at || received.created_at,
+              };
+            }
+            return prev;
+          });
+        }
+      }
 
       // Preserve selection without resetting or causing layout popups
       if (selectedEmergencyRef.current && emg) {
@@ -596,6 +631,48 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       });
     } finally {
       setIsCanceling(false);
+    }
+  };
+
+  const handleSendLocationRequest = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (isSendingLocReq) return;
+
+    const raw = locPhoneInput.trim();
+    if (!raw) {
+      toast({ type: 'error', title: 'Phone Required', message: 'Please enter a 10-digit mobile number to send location request SMS.' });
+      return;
+    }
+
+    // Clean phone number
+    const clean = raw.replace(/\D/g, '');
+    if (clean.length < 10) {
+      toast({ type: 'error', title: 'Invalid Phone Number', message: 'Please enter a valid 10-digit Indian phone number.' });
+      return;
+    }
+
+    setIsSendingLocReq(true);
+    try {
+      const eid = selectedEmergency?.emergency_id || '';
+      const res = await api.sendLocationRequest(token, raw, eid);
+
+      if (res.success) {
+        toast({
+          type: 'success',
+          title: 'Location Link Dispatched',
+          message: `SMS link sent to ${res.normalizedPhone}. Valid for 15 minutes.`,
+        });
+
+        logActivity('ASSIGN', `Sent live location request SMS to ${res.normalizedPhone} (${res.requestId})`);
+        setLocPhoneInput('');
+        await refreshData(true);
+      } else {
+        toast({ type: 'error', title: 'SMS Request Failed', message: res.error || 'Failed to dispatch location SMS.' });
+      }
+    } catch (err: any) {
+      toast({ type: 'error', title: 'Failed to Send SMS', message: err?.message || 'Server error while sending location request.' });
+    } finally {
+      setIsSendingLocReq(false);
     }
   };
 
@@ -1361,6 +1438,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 trafficSegments={trafficRoute?.segments || []}
                 selectedLocation={selectedEmergency ? [selectedEmergency.latitude, selectedEmergency.longitude] : null}
                 selectedAmbulanceId={selectedCandidate?.ambulanceId || recommendation?.ambulanceId || null}
+                sharedLocationMarker={activeSharedBeacon}
                 showServiceBoundary={true}
                 autoFitRouteTrigger={autoFitTrigger}
                 onAmbulanceSelect={(amb: any) => setSelectedAmbulanceDetails(amb as SimulatedAmbulanceState)}
@@ -1914,6 +1992,138 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                     ))}
                   </div>
                 </div>
+
+                {/* ── REQUEST LIVE LOCATION CARD ───────────────────────────── */}
+                <div className="w-full ops-panel-subtle p-2.5 text-left text-xs space-y-2.5 border border-resq-700">
+                  {/* Header */}
+                  <div className="font-mono font-bold text-[10px] uppercase text-resq-300 tracking-wider flex items-center gap-1.5 pb-1 border-b border-resq-800">
+                    <MapPin className="w-3 h-3 text-ops-teal" /> Request Live Location
+                  </div>
+
+                  {/* Phone input row */}
+                  <div className="flex gap-1.5 items-stretch">
+                    {/* Country code badge */}
+                    <span className="bg-resq-900 border border-resq-700 px-2 flex items-center font-mono text-[11px] text-resq-300 select-none">
+                      +91
+                    </span>
+                    <input
+                      type="tel"
+                      placeholder="10-digit mobile number"
+                      value={locPhoneInput.replace(/^\+91/, '')}
+                      maxLength={10}
+                      onChange={(e) => {
+                        const digits = e.target.value.replace(/\D/g, '').slice(0, 10);
+                        setLocPhoneInput(digits ? `+91${digits}` : '');
+                      }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleSendLocationRequest(); }}
+                      disabled={isSendingLocReq}
+                      className="flex-1 bg-resq-950 border border-resq-700 px-2 py-1.5 font-mono text-[11px] text-resq-100 placeholder-resq-600 focus:outline-none focus:border-ops-teal disabled:opacity-50"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSendLocationRequest}
+                      disabled={isSendingLocReq || locPhoneInput.replace(/^\+91/, '').length !== 10}
+                      className="bg-ops-teal hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-resq-950 font-mono font-bold text-[10px] px-2.5 uppercase tracking-wider flex items-center gap-1 transition cursor-pointer"
+                    >
+                      {isSendingLocReq
+                        ? <Loader2 className="w-3 h-3 animate-spin" />
+                        : <Send className="w-3 h-3" />}
+                      {isSendingLocReq ? 'Sending…' : 'Send Link'}
+                    </button>
+                  </div>
+
+                  {/* Helper text */}
+                  <p className="text-[10px] text-resq-500 leading-relaxed font-sans">
+                    Sends a consent-based location link via SMS. Recipient must tap&nbsp;
+                    <strong className="text-resq-400">Share My Location</strong> before coordinates are shared.
+                  </p>
+
+                  {/* Recent location requests list */}
+                  {recentLocRequests.length > 0 && (
+                    <div className="space-y-1.5 max-h-52 overflow-y-auto divide-y divide-resq-800/50">
+                      {recentLocRequests.map((lr: any) => {
+                        // Backend fields: recipient_phone, accuracy, responded_at, display_status
+                        const displayStatus = lr.display_status || lr.status;
+                        const statusColor =
+                          displayStatus === 'RECEIVED'  ? 'text-ops-teal  border-ops-teal/40  bg-ops-teal/10'  :
+                          displayStatus === 'OPENED'    ? 'text-ops-blue  border-ops-blue/40  bg-ops-blue/10'  :
+                          displayStatus === 'SENT'      ? 'text-ops-amber border-ops-amber/40 bg-ops-amber/10' :
+                          displayStatus === 'EXPIRED'   ? 'text-resq-500  border-resq-700     bg-resq-900/40'  :
+                                                          'text-red-400   border-red-800/40   bg-red-950/30';
+                        const phone = lr.recipient_phone ?? lr.phone_number ?? '';
+                        const isBeaconActive = activeSharedBeacon?.phone === phone;
+
+                        return (
+                          <div key={lr.request_id} className="pt-1.5 space-y-1 font-mono">
+                            {/* Status + phone row */}
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className={`text-[9px] font-bold px-1.5 py-0.5 border uppercase ${statusColor}`}>
+                                {displayStatus}
+                              </span>
+                              <span className="text-resq-300 text-[10px] tnum truncate">{phone}</span>
+                              <span className="text-resq-600 text-[9px] whitespace-nowrap">
+                                {new Date(lr.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </div>
+
+                            {/* Coordinates row (only when received) */}
+                            {displayStatus === 'RECEIVED' && lr.latitude != null && lr.longitude != null && (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-resq-400 text-[9px] tnum">
+                                  {Number(lr.latitude).toFixed(5)}, {Number(lr.longitude).toFixed(5)}
+                                  {lr.accuracy != null && (
+                                    <span className="text-resq-600"> ±{Math.round(Number(lr.accuracy))}m</span>
+                                  )}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isBeaconActive) {
+                                      setActiveSharedBeacon(null);
+                                    } else {
+                                      setActiveSharedBeacon({
+                                        lat: Number(lr.latitude),
+                                        lng: Number(lr.longitude),
+                                        accuracy: lr.accuracy != null ? Number(lr.accuracy) : undefined,
+                                        phone,
+                                        timestamp: lr.responded_at ?? lr.created_at,
+                                      });
+                                    }
+                                  }}
+                                  className={`text-[9px] font-bold px-1.5 py-0.5 border uppercase tracking-wider transition cursor-pointer ${
+                                    isBeaconActive
+                                      ? 'bg-ops-teal/20 text-ops-teal border-ops-teal/50 hover:bg-ops-teal/30'
+                                      : 'bg-resq-900 text-resq-300 border-resq-700 hover:border-ops-teal hover:text-ops-teal'
+                                  }`}
+                                >
+                                  {isBeaconActive ? '📍 On Map' : 'Show on Map'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Active beacon banner */}
+                  {activeSharedBeacon && (
+                    <div className="flex items-center justify-between gap-2 bg-ops-teal/10 border border-ops-teal/30 px-2 py-1.5">
+                      <span className="text-ops-teal text-[10px] font-mono font-bold flex items-center gap-1">
+                        <span className="w-1.5 h-1.5 rounded-full bg-ops-teal animate-pulse inline-block" />
+                        BEACON ACTIVE · {activeSharedBeacon.phone}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setActiveSharedBeacon(null)}
+                        className="text-[9px] text-resq-400 hover:text-resq-100 bg-resq-900 border border-resq-700 px-1.5 py-0.5 font-mono uppercase cursor-pointer transition"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {/* ────────────────────────────────────────────────────────── */}
               </div>
             )}
           </div>

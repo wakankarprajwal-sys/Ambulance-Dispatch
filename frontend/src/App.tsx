@@ -4,6 +4,7 @@ import { api } from './api';
 import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
 import { DriverPortal } from './DriverPortal';
+import { LocationSharePage } from './LocationSharePage';
 import { AlgorithmDocsModal } from './AlgorithmDocsModal';
 import { Shield, Truck, User, BookOpen, Siren, Phone } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
@@ -24,6 +25,12 @@ function MissionClock() {
 export const App: React.FC = () => {
   const queryParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const urlMode = queryParams.get('mode') || queryParams.get('app');
+
+  // If opening a secure location sharing SMS link, render dedicated recipient consent page
+  if (urlMode === 'share-location' || queryParams.has('token')) {
+    return <LocationSharePage />;
+  }
+
   // On native Android app, default directly to dedicated patient SOS app
   const isDedicatedPatientApp = Capacitor.isNativePlatform() || urlMode === 'patient' || urlMode === 'sos' || urlMode === 'assistance';
 

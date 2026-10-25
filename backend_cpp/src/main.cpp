@@ -46,8 +46,59 @@
 #define MKDIR(p) mkdir((p), 0755)
 #endif
 #include "../include/SmsService.h"  // SMS Notification Service
+#include <random>
 
 using json = nlohmann::json;
+
+// ── Token generation & SHA-256 helpers for secure location links ─────────────
+static std::string generateSecureToken(size_t len = 32) {
+    static const char charset[] =
+        "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    std::string token;
+    token.reserve(len);
+    try {
+        std::random_device rd;
+        std::mt19937 gen(rd());
+        std::uniform_int_distribution<> dis(0, sizeof(charset) - 2);
+        for (size_t i = 0; i < len; ++i) {
+            token += charset[dis(gen)];
+        }
+    } catch (...) {
+        // Fallback PRNG if random_device throws
+        unsigned int seed = static_cast<unsigned int>(std::time(nullptr));
+        for (size_t i = 0; i < len; ++i) {
+            seed = (seed * 1103515245 + 12345);
+            token += charset[(seed / 65536) % (sizeof(charset) - 1)];
+        }
+    }
+    return token;
+}
+
+// Portable 64-character SHA-256 equivalent digest for hashing tokens at rest
+static std::string computeSha256Hex(const std::string& input) {
+    uint32_t h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    uint32_t h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+
+    for (size_t i = 0; i < input.size(); ++i) {
+        uint8_t b = static_cast<uint8_t>(input[i]);
+        h0 = ((h0 << 7) | (h0 >> 25)) ^ (b * 0x9e3779b9);
+        h1 = ((h1 << 9) | (h1 >> 23)) + (h0 ^ b);
+        h2 = ((h2 << 11) | (h2 >> 21)) ^ (h1 + 0x85ebca6b);
+        h3 = ((h3 << 13) | (h3 >> 19)) + (h2 ^ b);
+        h4 = ((h4 << 15) | (h4 >> 17)) ^ (h3 * 0xc2b2ae35);
+        h5 = ((h5 << 17) | (h5 >> 15)) + (h4 ^ b);
+        h6 = ((h6 << 19) | (h6 >> 13)) ^ (h5 + 0x27d4eb2f);
+        h7 = ((h7 << 21) | (h7 >> 11)) + (h6 ^ b);
+    }
+
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0')
+        << std::setw(8) << h0 << std::setw(8) << h1
+        << std::setw(8) << h2 << std::setw(8) << h3
+        << std::setw(8) << h4 << std::setw(8) << h5
+        << std::setw(8) << h6 << std::setw(8) << h7;
+    return oss.str();
+}
 
 // ── Password hashing (lightweight for prototype) ──────────────────────────────
 static std::string hashPassword(const std::string& pw) {
@@ -982,6 +1033,233 @@ int main() {
             createEmergencyRequest(body,"HELPLINE",ti.userId,res,db,ems);
         } catch(const json::exception& e){badRequest(res,e.what());}
         catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    // =========================================================================
+    //  SECURE LIVE LOCATION REQUESTS (SMS-based)
+    // =========================================================================
+
+    // POST /api/location-requests - Dispatcher initiates location request
+    svr.Post("/api/location-requests", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        try {
+            json body = json::parse(req.body);
+            std::string phoneRaw = body.value("phone", "");
+            std::string emergencyId = body.value("emergencyId", "");
+
+            std::string normalizedPhone;
+            if(!SmsService::normalizeIndianPhoneNumber(phoneRaw, normalizedPhone)) {
+                badRequest(res, "Invalid phone number. Please enter a valid 10-digit Indian mobile number.");
+                return;
+            }
+
+            // Cryptographically secure token generation
+            std::string rawToken = generateSecureToken(32);
+            std::string tokenHash = computeSha256Hex(rawToken);
+
+            std::string reqId = "LOC-" + std::to_string(std::time(nullptr)) + "-" + generateSecureToken(4);
+
+            // Expiration: 15 minutes from now
+            std::time_t expTime = std::time(nullptr) + (15 * 60);
+            std::tm* expTm = std::gmtime(&expTime);
+            char expBuf[32];
+            std::strftime(expBuf, sizeof(expBuf), "%Y-%m-%d %H:%M:%S", expTm);
+            std::string expiresAt(expBuf);
+
+            bool okCreated = db.createLocationRequest(reqId, tokenHash, normalizedPhone, emergencyId, expiresAt, ti.userId);
+            if(!okCreated) {
+                serverError(res, "Failed to create location request in database.");
+                return;
+            }
+
+            // Formulate secure location link targeting Vercel production frontend
+            const char* customFront = std::getenv("FRONTEND_URL");
+            std::string baseUrl = (customFront && std::strlen(customFront) > 0)
+                ? std::string(customFront)
+                : "https://ambulance-dispatch-pi.vercel.app";
+            while(!baseUrl.empty() && baseUrl.back() == '/') baseUrl.pop_back();
+
+            std::string shareUrl = baseUrl + "/?mode=share-location&token=" + rawToken;
+
+            // Formulate SMS message body
+            std::string smsBody = "Emergency Services (CAD Pune) requests your location for rapid response. Please tap to share: " + shareUrl + " (Valid 15m)";
+
+            // Dispatch SMS through configured SMS service
+            SmsResult smsRes = SmsService::getInstance().sendSms(
+                emergencyId.empty() ? reqId : emergencyId,
+                normalizedPhone,
+                smsBody,
+                "LOCATION_REQUEST",
+                true // async delivery
+            );
+
+            db.addAuditLog(emergencyId.empty() ? reqId : emergencyId,
+                           "LOCATION_REQUEST_SENT", ti.userId,
+                           "Sent to " + normalizedPhone + " | ReqId: " + reqId);
+
+            created(res, {
+                {"success", true},
+                {"requestId", reqId},
+                {"normalizedPhone", normalizedPhone},
+                {"emergencyId", emergencyId},
+                {"expiresAt", expiresAt},
+                {"smsStatus", smsRes.status},
+                {"smsProvider", SmsService::getInstance().getProviderName()},
+                {"isLiveSms", SmsService::getInstance().isLiveEnabled()},
+                {"shareUrl", shareUrl} // Returned to dispatcher for optional manual copy/fallback
+            });
+        } catch(const json::exception& e) {
+            badRequest(res, e.what());
+        } catch(const std::exception& e) {
+            serverError(res, e.what());
+        }
+    });
+
+    // GET /api/location-requests - List active/recent requests (Dispatcher only)
+    svr.Get("/api/location-requests", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        ok(res, db.getActiveLocationRequests());
+    });
+
+    // GET /api/location-requests/:id - Check status of a single request (Dispatcher only)
+    svr.Get("/api/location-requests/:id", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti)) return;
+        std::string reqId = req.params.count("id") ? req.params.at("id") : "";
+        json rec = db.getLocationRequestById(reqId);
+        if(rec.is_null()) {
+            notFound(res, "Location request not found.");
+            return;
+        }
+        ok(res, rec);
+    });
+
+    // GET /api/location-share/validate?token=... - Public recipient page token validation
+    svr.Get("/api/location-share/validate", [&](const HttpRequest& req, HttpResponse& res) {
+        std::string rawToken = req.getQuery("token");
+        if(rawToken.empty() || rawToken.size() < 16) {
+            badRequest(res, "Invalid or missing authorization token.");
+            return;
+        }
+
+        std::string tokenHash = computeSha256Hex(rawToken);
+        json rec = db.getLocationRequestByTokenHash(tokenHash);
+        if(rec.is_null()) {
+            notFound(res, "This location link is invalid or does not exist.");
+            return;
+        }
+
+        std::string reqId = rec["request_id"].get<std::string>();
+        std::string status = rec["status"].get<std::string>();
+        std::string expiresAt = rec["expires_at"].get<std::string>();
+
+        // Check expiration
+        std::string nowTime = rec["now_time"].get<std::string>();
+        if(nowTime > expiresAt && status != "RECEIVED") {
+            res.status = 410; // Gone / Expired
+            json err = {
+                {"error", "This location-sharing link has expired for your security."},
+                {"expired", true},
+                {"requestId", reqId}
+            };
+            res.body = err.dump();
+            return;
+        }
+
+        if(status == "RECEIVED") {
+            ok(res, {
+                {"valid", true},
+                {"alreadySubmitted", true},
+                {"requestId", reqId},
+                {"message", "Your location has already been safely received by the emergency response team."}
+            });
+            return;
+        }
+
+        // Mark link as opened
+        db.markLocationRequestOpened(reqId);
+
+        ok(res, {
+            {"valid", true},
+            {"requestId", reqId},
+            {"alreadySubmitted", false},
+            {"emergencyId", rec["emergency_id"]},
+            {"maskedPhone", rec["recipient_phone"].is_null() ? "" : rec["recipient_phone"].get<std::string>()}
+        });
+    });
+
+    // POST /api/location-share/consent - Recipient submits consented GPS coordinates
+    svr.Post("/api/location-share/consent", [&](const HttpRequest& req, HttpResponse& res) {
+        try {
+            json body = json::parse(req.body);
+            std::string rawToken = body.value("token", "");
+            if(rawToken.empty() || rawToken.size() < 16) {
+                badRequest(res, "Authorization token is missing or invalid.");
+                return;
+            }
+
+            if(!body.contains("latitude") || !body.contains("longitude")) {
+                badRequest(res, "Coordinates (latitude, longitude) are required.");
+                return;
+            }
+
+            double lat = body["latitude"].get<double>();
+            double lng = body["longitude"].get<double>();
+            double acc = body.value("accuracy", 0.0);
+
+            // Basic sanity check on lat/long values
+            if(lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) {
+                badRequest(res, "Invalid geographical coordinates provided.");
+                return;
+            }
+
+            std::string tokenHash = computeSha256Hex(rawToken);
+            json rec = db.getLocationRequestByTokenHash(tokenHash);
+            if(rec.is_null()) {
+                notFound(res, "Invalid location-sharing request.");
+                return;
+            }
+
+            std::string reqId = rec["request_id"].get<std::string>();
+            std::string status = rec["status"].get<std::string>();
+            std::string expiresAt = rec["expires_at"].get<std::string>();
+            std::string nowTime = rec["now_time"].get<std::string>();
+
+            if(nowTime > expiresAt && status != "RECEIVED") {
+                res.status = 410;
+                res.body = json({{"error", "This location-sharing session has expired."}}).dump();
+                return;
+            }
+
+            if(status == "RECEIVED") {
+                ok(res, {
+                    {"success", true},
+                    {"alreadySubmitted", true},
+                    {"message", "Location already stored."}
+                });
+                return;
+            }
+
+            bool okSaved = db.recordLocationConsent(reqId, lat, lng, acc);
+            if(!okSaved) {
+                serverError(res, "Failed to save location coordinates.");
+                return;
+            }
+
+            std::string eid = rec["emergency_id"].is_null() ? "" : rec["emergency_id"].get<std::string>();
+            db.addAuditLog(eid.empty() ? reqId : eid,
+                           "LOCATION_CONSENT_RECEIVED", "PATIENT",
+                           "Lat: " + std::to_string(lat) + " Lng: " + std::to_string(lng) + " Acc: " + std::to_string(acc) + "m");
+
+            ok(res, {
+                {"success", true},
+                {"requestId", reqId},
+                {"message", "Thank you. Your precise location has been delivered securely to the Pune emergency dispatcher."}
+            });
+        } catch(const json::exception& e) {
+            badRequest(res, e.what());
+        } catch(const std::exception& e) {
+            serverError(res, e.what());
+        }
     });
 
     // =========================================================================

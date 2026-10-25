@@ -130,6 +130,20 @@ public:
     void   addAuditLog(const std::string& emergencyId, const std::string& action,
                        const std::string& performedBy, const std::string& details);
 
+    // ── Location Requests ─────────────────────────────────────────────────────
+    bool   createLocationRequest(const std::string& requestId,
+                                 const std::string& tokenHash,
+                                 const std::string& phone,
+                                 const std::string& emergencyId,
+                                 const std::string& expiresAt,
+                                 const std::string& createdBy);
+    json   getLocationRequestByTokenHash(const std::string& tokenHash);
+    json   getLocationRequestById(const std::string& requestId);
+    json   getActiveLocationRequests();
+    bool   recordLocationConsent(const std::string& requestId,
+                                 double lat, double lng, double accuracy);
+    bool   markLocationRequestOpened(const std::string& requestId);
+
     // ── Stats ────────────────────────────────────────────────────────────────
     json   getSystemStats();
 
