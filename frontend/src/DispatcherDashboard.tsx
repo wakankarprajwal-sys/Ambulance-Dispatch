@@ -143,13 +143,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
   const [lastCreatedShareUrl, setLastCreatedShareUrl] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [activeSharedBeacon, setActiveSharedBeacon] = useState<{
-    lat: number;
-    lng: number;
-    accuracy?: number;
-    phone?: string;
-    timestamp?: string;
-  } | null>(null);
 
   // Add dummy ambulance state
   const [showAddAmbModal, setShowAddAmbModal] = useState(false);
@@ -219,25 +212,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       setAnalyticsData(an || null);
       setRecentLocRequests(locReqs || []);
       setLastRefreshedAt(new Date().toLocaleTimeString());
-
-      // If any recent request has received location, surface latest beacon
-      if (locReqs && locReqs.length > 0) {
-        const received = locReqs.find((r: any) => r.status === 'RECEIVED' && r.latitude && r.longitude);
-        if (received) {
-          setActiveSharedBeacon((prev) => {
-            if (!prev || prev.lat !== received.latitude || prev.lng !== received.longitude) {
-              return {
-                lat: received.latitude,
-                lng: received.longitude,
-                accuracy: received.accuracy,
-                phone: received.recipient_phone,
-                timestamp: received.responded_at || received.created_at,
-              };
-            }
-            return prev;
-          });
-        }
-      }
 
       // Preserve selection without resetting or causing layout popups
       if (selectedEmergencyRef.current && emg) {
@@ -1446,7 +1420,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 trafficSegments={trafficRoute?.segments || []}
                 selectedLocation={selectedEmergency ? [selectedEmergency.latitude, selectedEmergency.longitude] : null}
                 selectedAmbulanceId={selectedCandidate?.ambulanceId || recommendation?.ambulanceId || null}
-                sharedLocationMarker={activeSharedBeacon}
                 showServiceBoundary={true}
                 autoFitRouteTrigger={autoFitTrigger}
                 onAmbulanceSelect={(amb: any) => setSelectedAmbulanceDetails(amb as SimulatedAmbulanceState)}
@@ -2094,7 +2067,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                           displayStatus === 'EXPIRED'   ? 'text-resq-500  border-resq-700     bg-resq-900/40'  :
                                                           'text-red-400   border-red-800/40   bg-red-950/30';
                         const phone = lr.recipient_phone ?? lr.phone_number ?? '';
-                        const isBeaconActive = activeSharedBeacon?.phone === phone;
 
                         return (
                           <div key={lr.request_id} className="pt-1.5 space-y-1 font-mono">
@@ -2121,48 +2093,30 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (isBeaconActive) {
-                                      setActiveSharedBeacon(null);
+                                    const phoneDigits = phone.replace(/\D/g, '').slice(-10);
+                                    const emg = emergencies.find((e: any) =>
+                                      (lr.emergency_id && e.emergency_id === lr.emergency_id) ||
+                                      (phoneDigits && e.contact_number && e.contact_number.includes(phoneDigits))
+                                    );
+                                    if (emg) {
+                                      handleSelectEmergency(emg);
                                     } else {
-                                      setActiveSharedBeacon({
-                                        lat: Number(lr.latitude),
-                                        lng: Number(lr.longitude),
-                                        accuracy: lr.accuracy != null ? Number(lr.accuracy) : undefined,
-                                        phone,
-                                        timestamp: lr.responded_at ?? lr.created_at,
+                                      toast({
+                                        type: 'info',
+                                        title: 'Incident Queue',
+                                        message: 'Incident has been resolved, completed, or removed.',
                                       });
                                     }
                                   }}
-                                  className={`text-[9px] font-bold px-1.5 py-0.5 border uppercase tracking-wider transition cursor-pointer ${
-                                    isBeaconActive
-                                      ? 'bg-ops-teal/20 text-ops-teal border-ops-teal/50 hover:bg-ops-teal/30'
-                                      : 'bg-resq-900 text-resq-300 border-resq-700 hover:border-ops-teal hover:text-ops-teal'
-                                  }`}
+                                  className="bg-resq-900 text-ops-teal border border-resq-700 hover:border-ops-teal text-[9px] font-bold px-1.5 py-0.5 uppercase tracking-wider transition cursor-pointer"
                                 >
-                                  {isBeaconActive ? '📍 On Map' : 'Show on Map'}
+                                  Select in Queue
                                 </button>
                               </div>
                             )}
                           </div>
                         );
                       })}
-                    </div>
-                  )}
-
-                  {/* Active beacon banner */}
-                  {activeSharedBeacon && (
-                    <div className="flex items-center justify-between gap-2 bg-ops-teal/10 border border-ops-teal/30 px-2 py-1.5">
-                      <span className="text-ops-teal text-[10px] font-mono font-bold flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-ops-teal animate-pulse inline-block" />
-                        BEACON ACTIVE · {activeSharedBeacon.phone}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveSharedBeacon(null)}
-                        className="text-[9px] text-resq-400 hover:text-resq-100 bg-resq-900 border border-resq-700 px-1.5 py-0.5 font-mono uppercase cursor-pointer transition"
-                      >
-                        Clear
-                      </button>
                     </div>
                   )}
                 </div>

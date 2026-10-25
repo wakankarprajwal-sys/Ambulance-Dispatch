@@ -72,13 +72,6 @@ export interface MapViewProps {
   }>;
   selectedLocation?: [number, number] | null;
   selectedAmbulanceId?: string | null;
-  sharedLocationMarker?: {
-    lat: number;
-    lng: number;
-    accuracy?: number;
-    phone?: string;
-    timestamp?: string;
-  } | null;
   onLocationSelect?: (lat: number, lng: number, resolvedAddress?: string) => void;
   onHospitalSelect?: (hospital: any) => void;
   onAmbulanceSelect?: (ambulance: any) => void;
@@ -321,7 +314,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
   activeTransportRoutes: _activeTransportRoutes = [],
   selectedLocation = null,
   selectedAmbulanceId = null,
-  sharedLocationMarker = null,
   onLocationSelect,
   onHospitalSelect,
   onAmbulanceSelect,
@@ -345,8 +337,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const hospMarkersRef = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
   const emgMarkersRef  = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
   const selMarkerRef   = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
-  const sharedLocMarkerRef = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
-  const sharedLocCircleRef = useRef<google.maps.Circle | null>(null);
 
   // Polyline refs
   const baseRouteRef    = useRef<google.maps.Polyline | null>(null);
@@ -637,89 +627,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
       selMarkerRef.current = m;
     }
   }, [mapReady, selectedLocation, isDraggableMarker, isSelectedInside, onLocationSelect]);
-
-  // ---- Step 6b: Shared Location Marker (from SMS live consent) -------------
-  useEffect(() => {
-    if (!mapReady || !mapRef.current) return;
-    const map = mapRef.current;
-    const infoWindow = infoWindowRef.current!;
-
-    if (!sharedLocationMarker) {
-      if (sharedLocMarkerRef.current) {
-        sharedLocMarkerRef.current.map = null;
-        sharedLocMarkerRef.current = null;
-      }
-      if (sharedLocCircleRef.current) {
-        sharedLocCircleRef.current.setMap(null);
-        sharedLocCircleRef.current = null;
-      }
-      return;
-    }
-
-    const pos = { lat: sharedLocationMarker.lat, lng: sharedLocationMarker.lng };
-    const { AdvancedMarkerElement } = google.maps.marker;
-
-    // SVG for live SMS shared location beacon
-    const sharedSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30">
-      <circle cx="15" cy="15" r="12" fill="#06b6d4" opacity="0.35">
-        <animate attributeName="r" from="10" to="14" dur="1.5s" repeatCount="indefinite"/>
-        <animate attributeName="opacity" from="0.5" to="0" dur="1.5s" repeatCount="indefinite"/>
-      </circle>
-      <circle cx="15" cy="15" r="8" fill="#0891b2" stroke="#ffffff" stroke-width="2"/>
-      <circle cx="15" cy="15" r="3" fill="#ffffff"/>
-    </svg>`;
-
-    if (sharedLocMarkerRef.current) {
-      sharedLocMarkerRef.current.position = pos;
-    } else {
-      const m = new AdvancedMarkerElement({
-        position: pos,
-        map,
-        content: svgDiv(sharedSvg),
-        title: 'SMS Shared Live Location',
-        zIndex: 950,
-      });
-
-      m.addListener('click', () => {
-        const isDark = theme === 'dark';
-        const html = `<div style="font-family:sans-serif;font-size:12px;color:${isDark ? '#f1f5f9' : '#0f172a'}">
-          <strong style="color:#0891b2;font-size:13px;display:block;margin-bottom:4px">SMS Live Location Received</strong>
-          <div>Recipient: <strong>${sharedLocationMarker.phone || 'Citizen'}</strong></div>
-          <div style="font-family:monospace;font-size:11px;color:${isDark ? '#cbd5e1' : '#6b7280'};margin-top:2px">
-            Coordinates: ${sharedLocationMarker.lat.toFixed(5)}, ${sharedLocationMarker.lng.toFixed(5)}
-          </div>
-          ${sharedLocationMarker.accuracy ? `<div style="font-size:11px;color:${isDark ? '#94a3b8' : '#475569'};margin-top:2px">GPS Accuracy: ±${sharedLocationMarker.accuracy}m</div>` : ''}
-          ${sharedLocationMarker.timestamp ? `<div style="font-size:10px;color:#94a3b8;margin-top:2px">Received: ${sharedLocationMarker.timestamp}</div>` : ''}
-        </div>`;
-        infoWindow.setContent(html);
-        infoWindow.open(map, m as any);
-      });
-
-      sharedLocMarkerRef.current = m;
-    }
-
-    // Accuracy Circle
-    if (sharedLocationMarker.accuracy && sharedLocationMarker.accuracy > 0) {
-      if (sharedLocCircleRef.current) {
-        sharedLocCircleRef.current.setCenter(pos);
-        sharedLocCircleRef.current.setRadius(sharedLocationMarker.accuracy);
-      } else {
-        sharedLocCircleRef.current = new google.maps.Circle({
-          map,
-          center: pos,
-          radius: sharedLocationMarker.accuracy,
-          fillColor: '#06b6d4',
-          fillOpacity: 0.12,
-          strokeColor: '#0891b2',
-          strokeOpacity: 0.5,
-          strokeWeight: 1,
-        });
-      }
-    }
-
-    // Pan map to shared location
-    map.panTo(pos);
-  }, [mapReady, sharedLocationMarker, theme]);
 
   // ---- Step 7: Route polylines ---------------------------------------------
   useEffect(() => {
