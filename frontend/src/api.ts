@@ -17,14 +17,15 @@ export const getApiBaseUrl = (): string => {
   // If running inside Capacitor Android app, ALWAYS target the production Render cloud backend
   if (Capacitor.isNativePlatform()) {
     const envUrl = import.meta.env.VITE_API_BASE_URL;
-    if (envUrl && envUrl.trim() !== '') {
+    if (envUrl && envUrl.trim() !== '' && !envUrl.includes('<') && !envUrl.includes('>')) {
       return envUrl.replace(/\/+$/, '');
     }
     return DEFAULT_PROD_API_BASE;
   }
 
   const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (envUrl && envUrl.trim() !== '') {
+  // Ignore unconfigured template placeholders like https://<your-render-service>.onrender.com/api
+  if (envUrl && envUrl.trim() !== '' && !envUrl.includes('<') && !envUrl.includes('>')) {
     return envUrl.replace(/\/+$/, '');
   }
 
