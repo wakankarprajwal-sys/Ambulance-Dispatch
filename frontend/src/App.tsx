@@ -22,6 +22,11 @@ function MissionClock() {
 
 function detectActiveRoute(): 'share-location' | 'dispatcher' | 'driver' | 'patient' {
   if (typeof window === 'undefined') return 'patient';
+
+  // When running inside the Capacitor native Android Driver app, always open driver portal
+  const _cap = (window as any).Capacitor;
+  if (_cap && _cap.isNativePlatform && _cap.isNativePlatform()) { return 'driver'; }
+
   const query = new URLSearchParams(window.location.search);
   const mode = (query.get('mode') || query.get('app') || '').toLowerCase();
   const pathname = window.location.pathname.toLowerCase().replace(/^\/+|\/+$/g, '');

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">ResQGrid Driver MDT</string>
+    <string name="title_activity_main">ResQGrid Driver MDT</string>
+    <string name="package_name">com.resqgrid.driver</string>
+    <string name="custom_url_scheme">com.resqgrid.driver</string>
+</resources>
