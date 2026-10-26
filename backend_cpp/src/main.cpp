@@ -970,6 +970,78 @@ int main() {
         } catch(const std::exception& e){serverError(res,e.what());}
     });
 
+    svr.Post("/api/drivers/me/location", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        try {
+            json body = json::parse(req.body);
+            double lat = body.value("latitude",0.0);
+            double lng = body.value("longitude",0.0);
+            db.updateDriverLocation(ti.dbId,lat,lng);
+            json driver = db.getDriverById(ti.dbId);
+            if(!driver.is_null()){
+                std::string ambCode = driver.value("assigned_ambulance_code","");
+                if(!ambCode.empty()){
+                    std::string node = nearestNode(ems.getGraph(),lat,lng);
+                    db.updateAmbulanceLocation(ambCode,lat,lng,node);
+                }
+            }
+            ok(res,{{"latitude",lat},{"longitude",lng},{"updated",true}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    svr.Patch("/api/drivers/me/status", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        try {
+            json body = json::parse(req.body);
+            std::string st = body.value("status","");
+            if (st != "AVAILABLE" && st != "OFF_DUTY" && st != "ON_DUTY" && st != "UNAVAILABLE") {
+                badRequest(res, "Invalid status. Supported: AVAILABLE, OFF_DUTY, UNAVAILABLE");
+                return;
+            }
+            json driver = db.getDriverById(ti.dbId);
+            if(driver.is_null()){notFound(res,"Driver not found");return;}
+            std::string ambCode = driver.value("assigned_ambulance_code","");
+
+            // Prevent going off-duty during an active mission
+            auto activeRows = db.query(
+                "SELECT er.id FROM emergency_requests er "
+                "JOIN assignments asgn ON asgn.request_id=er.id "
+                "JOIN ambulances a ON asgn.ambulance_id=a.id "
+                "WHERE a.ambulance_id=? AND er.status NOT IN ('COMPLETED','CANCELLED') LIMIT 1;",
+                {ambCode}
+            );
+            if(!activeRows.empty() && st == "OFF_DUTY") {
+                badRequest(res, "Cannot go OFF_DUTY while handling an active emergency trip.");
+                return;
+            }
+
+            db.updateDriverStatus(ti.dbId, st);
+            if(!ambCode.empty()) {
+                std::string ambStatus = (st == "AVAILABLE") ? "AVAILABLE" : "MAINTENANCE";
+                db.updateAmbulanceStatus(ambCode, ambStatus);
+            }
+            ok(res, {{"status", st}, {"driverId", ti.dbId}, {"ambulance", ambCode}});
+        } catch(const std::exception& e){serverError(res,e.what());}
+    });
+
+    svr.Get("/api/drivers/me/history", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if(!requireAuth(req,res,auth,ti,"DRIVER")) return;
+        auto history = db.query(
+            "SELECT asgn.id as assignment_id, asgn.assigned_at, asgn.completed_at, "
+            "asgn.distance_km, asgn.eta_minutes, "
+            "er.emergency_id, er.patient_name, er.emergency_type, er.severity, "
+            "er.address as pickup_address, er.latitude as pickup_lat, er.longitude as pickup_lng, "
+            "h.name as hospital_name, h.address as hospital_address "
+            "FROM assignments asgn "
+            "JOIN emergency_requests er ON asgn.request_id=er.id "
+            "LEFT JOIN hospitals h ON asgn.hospital_id=h.id "
+            "WHERE asgn.driver_id=? "
+            "ORDER BY asgn.assigned_at DESC LIMIT 30;",
+            {std::to_string(ti.dbId)}
+        );
+        ok(res, history);
+    });
+
     // =========================================================================
     //  HOSPITALS
     // =========================================================================

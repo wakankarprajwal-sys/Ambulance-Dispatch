@@ -224,17 +224,33 @@ export const api = {
     }),
 
   // Driver App
+  getDriverMe: (token: string) =>
+    safeFetch('/drivers/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
   getDriverAssignment: (token: string) =>
     safeFetch('/drivers/me/assignment', {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
-  // Driver location telemetry broadcast (stub — backend endpoint optional)
   updateDriverLocation: (token: string, lat: number, lng: number) =>
     safeFetch('/drivers/me/location', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ latitude: lat, longitude: lng }),
+    }),
+
+  updateDriverStatus: (token: string, status: string) =>
+    safeFetch('/drivers/me/status', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ status }),
+    }),
+
+  getDriverTripHistory: (token: string) =>
+    safeFetch('/drivers/me/history', {
+      headers: { Authorization: `Bearer ${token}` },
     }),
 
   // Location Sharing (SMS-based)
