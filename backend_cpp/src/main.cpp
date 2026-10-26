@@ -435,9 +435,10 @@ int main() {
             std::string note    = body.value("note","");
 
             const char* valid[] = {"AWAITING_DISPATCH","ASSIGNED","EN_ROUTE",
-                                   "PATIENT_PICKED_UP","HOSPITAL_REACHED","COMPLETED"};
+                                   "AT_SCENE","PATIENT_PICKED_UP","TRANSPORTING",
+                                   "HOSPITAL_REACHED","COMPLETED"};
             bool ok2 = false;
-            for(int i=0;i<6;++i) if(status==valid[i]){ok2=true;break;}
+            for(int i=0;i<8;++i) if(status==valid[i]){ok2=true;break;}
             if(!ok2){badRequest(res,"Invalid status: "+status);return;}
 
             json reqData = db.getEmergencyByCode(eid);
@@ -448,8 +449,15 @@ int main() {
             db.addStatusHistory(eid,reqDbId,status,note,ti.userId);
             ems.updateTripStatus(eid,status,ti.userId);
 
-            if(status=="COMPLETED"){
-                std::string ambCode = reqData.value("ambulance_code","");
+            // Sync ambulance status with trip lifecycle changes
+            std::string ambCode = reqData.value("ambulance_code","");
+            if(status=="EN_ROUTE" && !ambCode.empty()){
+                db.updateAmbulanceStatus(ambCode,"BUSY");
+            } else if((status=="AT_SCENE" || status=="PATIENT_PICKED_UP" || status=="TRANSPORTING") && !ambCode.empty()){
+                db.updateAmbulanceStatus(ambCode,"BUSY");
+            } else if(status=="HOSPITAL_REACHED" && !ambCode.empty()){
+                db.updateAmbulanceStatus(ambCode,"BUSY");
+            } else if(status=="COMPLETED"){
                 if(!ambCode.empty()){
                     db.updateAmbulanceStatus(ambCode,"AVAILABLE");
                     auto dRows = db.query(
