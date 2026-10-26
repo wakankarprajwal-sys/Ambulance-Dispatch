@@ -651,65 +651,97 @@ export const PatientPortal: React.FC = () => {
             </button>
           </form>
 
-          {/* RIGHT: LIVE STATUS & TELEMETRY CARD */}
+          {/* RIGHT: LIVE MAP & STATUS TELEMETRY CARD */}
           <div
             id="status"
             className="rounded-2xl border border-white/10 bg-slate-900/95 dark:bg-[#090d16] p-6 text-white md:p-8 flex flex-col justify-between shadow-2xl relative overflow-hidden"
           >
-            <div>
+            <div className="space-y-4">
               <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                <h2 className="text-2xl font-black tracking-tight flex items-center gap-2">
+                <h2 className="text-xl font-black tracking-tight flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Live status
+                  {booking ? 'Live Ambulance Telemetry' : 'Live Pickup Location Map'}
                 </h2>
-                {booking && (
-                  <button
-                    type="button"
-                    onClick={() => setShowMapModal(true)}
-                    className="text-xs font-bold text-teal-300 hover:text-white bg-teal-950/60 border border-teal-800/80 px-2.5 py-1 rounded-lg transition flex items-center gap-1 cursor-pointer"
-                  >
-                    <MapPin className="w-3.5 h-3.5" /> Full Map
-                  </button>
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-teal-400 bg-teal-950/80 px-2.5 py-1 rounded-full border border-teal-800">
+                  {booking ? 'GPS Active' : 'Tap Map to Pin'}
+                </span>
+              </div>
+
+              {/* PERMANENT EMBEDDED INTERACTIVE MAP */}
+              <div className="w-full h-[260px] sm:h-[300px] rounded-xl overflow-hidden border border-white/15 relative shadow-inner">
+                <PuneMap
+                  selectedLocation={coords}
+                  height="100%"
+                  isDraggableMarker={!booking}
+                  onLocationSelect={(lat, lng, resolvedAddr) => {
+                    if (booking) return;
+                    setCoords([lat, lng]);
+                    setLocationFromGPS(false);
+                    if (resolvedAddr) {
+                      setForm((prev) => ({ ...prev, location: resolvedAddr }));
+                      setSearchQuery('');
+                    } else {
+                      setForm((prev) => ({ ...prev, location: `Pinned Location (${lat.toFixed(5)}, ${lng.toFixed(5)})` }));
+                    }
+                  }}
+                  ambulances={
+                    trackingData?.amb_lat && trackingData?.amb_lng
+                      ? [
+                          {
+                            ambulance_id: trackingData.ambulance_code || 'AMB',
+                            type: trackingData.ambulance_type || 'ALS',
+                            current_lat: trackingData.amb_lat,
+                            current_lng: trackingData.amb_lng,
+                            status: trackingData.status || 'ASSIGNED',
+                          },
+                        ]
+                      : []
+                  }
+                />
+                {!booking && (
+                  <div className="absolute top-2 left-2 pointer-events-none z-10 bg-black/70 backdrop-blur-xs text-[10px] text-teal-300 font-semibold px-2.5 py-1 rounded-md border border-teal-500/30">
+                    📍 Drag or tap on map to set pickup spot
+                  </div>
                 )}
               </div>
 
               {!booking ? (
-                <div className="py-12 text-center space-y-3">
-                  <div className="w-14 h-14 mx-auto rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-slate-400">
-                    <Ambulance className="w-7 h-7" />
-                  </div>
-                  <p className="text-slate-400 text-sm max-w-xs mx-auto leading-relaxed">
-                    No active request. Your ambulance's real-time ETA, crew name, and progress will appear here.
+                <div className="pt-2 text-center space-y-1.5">
+                  <p className="text-slate-300 text-xs leading-relaxed">
+                    Selected pickup coordinates: <strong className="text-white font-mono">{coords[0].toFixed(5)}, {coords[1].toFixed(5)}</strong>
+                  </p>
+                  <p className="text-slate-400 text-[11px]">
+                    Your ambulance's real-time ETA, crew name, and live route will appear here once dispatched.
                   </p>
                 </div>
               ) : (
-                <div className="space-y-6 pt-4">
+                <div className="space-y-4 pt-1">
                   {/* ETA Display */}
-                  <div className="flex items-end justify-between bg-white/5 border border-white/10 p-4 rounded-xl">
+                  <div className="flex items-end justify-between bg-white/5 border border-white/10 p-3.5 rounded-xl">
                     <div>
                       <div className="text-xs text-slate-400 font-mono">
                         Booking <strong className="text-white">#{booking.id}</strong>
                       </div>
-                      <div className="text-4xl sm:text-5xl font-black text-[#E53935] tracking-tight mt-1">
+                      <div className="text-3xl sm:text-4xl font-black text-[#E53935] tracking-tight mt-0.5">
                         {booking.eta} min
                       </div>
-                      <div className="text-xs text-slate-400 font-medium">estimated arrival</div>
+                      <div className="text-[11px] text-slate-400 font-medium">estimated arrival time</div>
                     </div>
-                    <Ambulance className="h-12 w-12 text-[#E53935] animate-bounce" />
+                    <Ambulance className="h-10 w-10 text-[#E53935] animate-bounce" />
                   </div>
 
                   {/* 4-Stage Stepper */}
-                  <ol className="space-y-3.5">
+                  <ol className="space-y-2.5">
                     {STAGES.map((s, i) => {
                       const isDone = i <= booking.stage;
                       return (
-                        <li key={s.title} className={`flex items-start gap-3 transition ${isDone ? 'opacity-100' : 'opacity-35'}`}>
+                        <li key={s.title} className={`flex items-start gap-2.5 transition ${isDone ? 'opacity-100' : 'opacity-35'}`}>
                           <div className={`mt-0.5 rounded-full p-0.5 ${isDone ? 'bg-emerald-500/20 text-emerald-400' : 'text-slate-500'}`}>
-                            <CheckCircle2 className="h-4 w-4" />
+                            <CheckCircle2 className="h-3.5 w-3.5" />
                           </div>
                           <div>
-                            <div className="text-sm font-bold leading-tight">{s.title}</div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">{s.desc}</div>
+                            <div className="text-xs font-bold leading-tight">{s.title}</div>
+                            <div className="text-[10px] text-slate-400">{s.desc}</div>
                           </div>
                         </li>
                       );
@@ -717,7 +749,7 @@ export const PatientPortal: React.FC = () => {
                   </ol>
 
                   {/* Driver / Crew Info Banner */}
-                  <div className="rounded-xl bg-white/5 border border-white/10 p-4 text-xs space-y-1">
+                  <div className="rounded-xl bg-white/5 border border-white/10 p-3 text-xs space-y-1">
                     <div className="font-bold text-white flex items-center justify-between">
                       <span>Driver: {trackingData?.driver_name || 'Ravi Kumar (Verified)'}</span>
                       <span className="text-[10px] font-mono text-teal-400 bg-teal-950 px-2 py-0.5 rounded border border-teal-800">
@@ -725,25 +757,18 @@ export const PatientPortal: React.FC = () => {
                       </span>
                     </div>
                     <div className="text-slate-400 text-[11px]">
-                      Paramedic on board · Contact via CAD Center
+                      Paramedic team deployed · GPS live stream active
                     </div>
                   </div>
 
                   {/* Action Buttons */}
-                  <div className="pt-2 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowMapModal(true)}
-                      className="flex-1 h-10 rounded-xl bg-teal-600 hover:bg-teal-500 text-slate-950 text-xs font-bold uppercase tracking-wider transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <MapPin className="w-3.5 h-3.5" /> Track on Map
-                    </button>
+                  <div className="pt-1 flex gap-2">
                     <button
                       type="button"
                       onClick={() => setShowCancelModal(true)}
-                      className="h-10 px-4 rounded-xl border border-white/20 hover:bg-white/10 text-slate-300 text-xs font-semibold transition cursor-pointer"
+                      className="w-full h-9 rounded-xl border border-white/20 hover:bg-white/10 text-slate-300 text-xs font-semibold transition cursor-pointer"
                     >
-                      Cancel
+                      Cancel Request
                     </button>
                   </div>
                 </div>
@@ -751,10 +776,10 @@ export const PatientPortal: React.FC = () => {
             </div>
 
             {/* Quick Helper Text */}
-            <div className="pt-6 border-t border-white/10 text-[11px] text-slate-400 flex items-center justify-between">
+            <div className="pt-4 mt-2 border-t border-white/10 text-[11px] text-slate-400 flex items-center justify-between">
               <span>24/7 EOC Dispatch Grid</span>
               <a href="tel:108" className="text-rose-400 hover:underline font-bold">
-                Emergency Hotline: 108
+                Emergency Helpline: 108
               </a>
             </div>
           </div>
