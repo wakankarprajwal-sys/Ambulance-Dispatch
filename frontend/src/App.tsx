@@ -4,7 +4,7 @@ import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
 import { DriverPortal } from './DriverPortal';
 import { LocationSharePage } from './LocationSharePage';
-import { Shield, Truck, Siren, Phone, LogOut } from 'lucide-react';
+import { Shield, Truck, Siren, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 
 function MissionClock() {
@@ -58,6 +58,11 @@ export const App: React.FC = () => {
   // If opening a secure location sharing SMS link, render dedicated recipient consent page
   if (activeRoute === 'share-location') {
     return <LocationSharePage />;
+  }
+
+  // If opening Patient portal, render the complete RapidAid Patient Portal directly
+  if (activeRoute === 'patient') {
+    return <PatientPortal />;
   }
 
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
@@ -179,27 +184,15 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {activeRoute !== 'patient' && (
-            <div className="hidden lg:flex flex-col items-end pr-3 mr-1 border-r border-slate-200 dark:border-slate-800">
-              <span className="text-[9px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold">CAD Clock</span>
-              <MissionClock />
-            </div>
-          )}
+          <div className="hidden lg:flex flex-col items-end pr-3 mr-1 border-r border-slate-200 dark:border-slate-800">
+            <span className="text-[9px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold">CAD Clock</span>
+            <MissionClock />
+          </div>
 
           <ThemeToggle variant="pill" />
 
-          {/* Quick 108 Call for Patients */}
-          {activeRoute === 'patient' && (
-            <a
-              href="tel:108"
-              className="touch-target-emergency flex items-center gap-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-900/60 px-3.5 py-1.5 text-xs font-bold text-rose-700 dark:text-rose-300 transition shadow-xs"
-            >
-              <Phone className="h-3.5 w-3.5 text-[#E53935]" /> Call 108
-            </a>
-          )}
-
           {/* Sign Out for Dispatcher / Driver if authenticated */}
-          {authData && activeRoute !== 'patient' && (
+          {authData && (
             <button
               onClick={handleLogout}
               className="touch-target-emergency flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-3 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition cursor-pointer"
@@ -220,8 +213,6 @@ export const App: React.FC = () => {
 
       {/* Main Content Area: Strictly Dedicated to the Active Route */}
       <main className="flex-1 w-full flex flex-col">
-        {activeRoute === 'patient' && <PatientPortal />}
-
         {activeRoute === 'dispatcher' &&
           (authData ? (
             <DispatcherDashboard token={authData.token} onLogout={handleLogout} user={authData.user} />
