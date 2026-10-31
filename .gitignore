@@ -34,3 +34,9 @@ backend_cpp/.env
 .vscode/
 .idea/
 .DS_Store
+
+__pycache__/
+*.pyc
+backend_python/data/
+backend_python/.env
+
