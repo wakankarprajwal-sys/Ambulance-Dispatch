@@ -1,0 +1,97 @@
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
+from app.database.session import get_db
+from app.models.entities import EmergencyRequest
+from app.schemas.dtos import AssignRequest
+from app.services.dispatch_service import dispatch_service
+from app.services.assignment_service import assignment_service
+from app.services.routing_service import routing_graph
+from app.core.dependencies import require_staff, get_current_user
+
+router = APIRouter(prefix="/dispatch", tags=["Dispatch & Routing"])
+
+@router.get("/recommend/{req_id}")
+def get_recommendation(
+    req_id: str,
+    user: dict = Depends(require_staff),
+    db: Session = Depends(get_db)
+):
+    e = db.query(EmergencyRequest).filter(
+        (EmergencyRequest.id == int(req_id)) if req_id.isdigit() else (EmergencyRequest.emergency_id == req_id)
+    ).first()
+    if not e:
+        raise HTTPException(status_code=404, detail="Emergency request not found")
+
+    candidates = dispatch_service.recommend_ambulances(db, e)
+    return {
+        "success": True,
+        "message": f"Found {len(candidates)} available ambulances",
+        "data": {
+            "emergency_id": e.emergency_id,
+            "severity": e.severity,
+            "target_node": e.nearest_node,
+            "candidates": candidates
+        }
+    }
+
+@router.post("/assign")
+def assign_ambulance(
+    body: AssignRequest,
+    user: dict = Depends(require_staff),
+    db: Session = Depends(get_db)
+):
+    result = assignment_service.assign_ambulance(
+        db=db,
+        request_id=body.request_id,
+        ambulance_id=body.ambulance_id,
+        hospital_id=body.hospital_id,
+        route_path=body.route_path,
+        eta_minutes=body.eta_minutes or 0.0,
+        distance_km=body.distance_km or 0.0,
+        assigned_by=user.get("username", "DISPATCHER")
+    )
+    return result
+
+@router.post("/reassign")
+def reassign_ambulance(
+    body: AssignRequest,
+    user: dict = Depends(require_staff),
+    db: Session = Depends(get_db)
+):
+    result = assignment_service.reassign_ambulance(
+        db=db,
+        request_id=body.request_id,
+        new_ambulance_id=body.ambulance_id,
+        hospital_id=body.hospital_id,
+        route_path=body.route_path,
+        eta_minutes=body.eta_minutes or 0.0,
+        distance_km=body.distance_km or 0.0,
+        assigned_by=user.get("username", "DISPATCHER")
+    )
+    return result
+
+@router.get("/route")
+def get_dijkstra_route(
+    frm: Optional[str] = Query(None, alias="from"),
+    to: Optional[str] = Query(None),
+    user: dict = Depends(get_current_user)
+):
+    if not frm or not to:
+        raise HTTPException(status_code=400, detail="Missing 'from' or 'to' node id")
+
+    res = routing_graph.dijkstra(frm, to)
+    if not res.found:
+        raise HTTPException(status_code=404, detail=f"No route found between {frm} and {to}")
+
+    return {
+        "success": True,
+        "message": "Shortest route calculated",
+        "data": {
+            "from": frm,
+            "to": to,
+            "path": res.path,
+            "distance_km": round(res.total_distance_km, 2),
+            "eta_minutes": round(res.total_travel_time, 1)
+        }
+    }

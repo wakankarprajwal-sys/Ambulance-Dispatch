@@ -1,0 +1,114 @@
+import pytest
+from httpx import AsyncClient, ASGITransport
+from app.main import app
+
+@pytest.mark.asyncio
+async def test_health():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.get("/api/health")
+        assert res.status_code == 200
+        data = res.json()
+        assert data["status"] == "healthy"
+
+@pytest.mark.asyncio
+async def test_staff_login_and_stats():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        login_res = await client.post("/api/auth/login", json={"username": "dispatch", "password": "dispatch123"})
+        assert login_res.status_code == 200
+        login_data = login_res.json()
+        assert login_data["success"] is True
+        token = login_data["data"]["token"]
+        assert token is not None
+
+        # Call stats with bearer token
+        headers = {"Authorization": f"Bearer {token}"}
+        stats_res = await client.get("/api/stats", headers=headers)
+        assert stats_res.status_code == 200
+        stats = stats_res.json()["data"]
+        assert stats["total_ambulances"] == 70
+        assert stats["total_drivers"] == 67
+        assert stats["total_hospitals"] == 5
+
+@pytest.mark.asyncio
+async def test_driver_login_and_me():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        login_res = await client.post("/api/auth/driver-login", json={"username": "driver_rahul", "password": "driver123"})
+        assert login_res.status_code == 200
+        token = login_res.json()["data"]["token"]
+
+        headers = {"Authorization": f"Bearer {token}"}
+        me_res = await client.get("/api/drivers/me", headers=headers)
+        assert me_res.status_code == 200
+        driver = me_res.json()["data"]
+        assert driver["name"] is not None
+        assert driver["ambulance_code"] is not None
+
+@pytest.mark.asyncio
+async def test_full_emergency_lifecycle():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Staff Login
+        login_res = await client.post("/api/auth/login", json={"username": "dispatch", "password": "dispatch123"})
+        token = login_res.json()["data"]["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 2. Patient creates Emergency SOS
+        create_res = await client.post("/api/emergencies", json={
+            "caller_name": "Test Patient SOS",
+            "contact_number": "9876543210",
+            "latitude": 18.5204,
+            "longitude": 73.8567,
+            "severity": "CRITICAL",
+            "emergency_type": "CARDIAC"
+        })
+        assert create_res.status_code == 200
+        created = create_res.json()["data"]
+        req_id = created["id"]
+        eid = created["emergency_id"]
+
+        # 3. Dispatcher gets recommendation (Dijkstra algorithm)
+        rec_res = await client.get(f"/api/dispatch/recommend/{req_id}", headers=headers)
+        assert rec_res.status_code == 200
+        candidates = rec_res.json()["data"]["candidates"]
+        assert len(candidates) > 0
+        best_candidate = candidates[0]
+        assert best_candidate["is_recommended"] is True
+        selected_amb_id = best_candidate["ambulance_id"]
+
+        # 4. Dispatcher assigns ambulance
+        assign_res = await client.post("/api/dispatch/assign", headers=headers, json={
+            "request_id": req_id,
+            "ambulance_id": selected_amb_id,
+            "hospital_id": 1,
+            "route_path": best_candidate["route_path"],
+            "eta_minutes": best_candidate["eta_minutes"],
+            "distance_km": best_candidate["distance_km"]
+        })
+        assert assign_res.status_code == 200
+
+        # 5. Verify Driver gets assignment
+        driver_login = await client.post("/api/auth/driver-login", json={"username": "driver_rahul", "password": "driver123"})
+        d_token = driver_login.json()["data"]["token"]
+        driver_headers = {"Authorization": f"Bearer {d_token}"}
+        
+        # Test driver assignment endpoint
+        driver_asgn_res = await client.get("/api/drivers/me/assignment", headers=driver_headers)
+        assert driver_asgn_res.status_code == 200
+
+        # 6. Complete emergency
+        status_res = await client.patch(f"/api/emergencies/{req_id}/status", headers=headers, json={
+            "status": "COMPLETED",
+            "notes": "Patient reached hospital safely"
+        })
+        assert status_res.status_code == 200
+
+@pytest.mark.asyncio
+async def test_ai_triage():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        res = await client.post("/api/ai/triage", json={
+            "description": "Patient experiencing crushing chest pain, sweating, shortness of breath"
+        })
+        assert res.status_code == 200
+        data = res.json()["data"]
+        assert data["severity"] == "CRITICAL"
+        assert data["emergency_type"] == "CARDIAC"
+        assert data["recommended_unit"] == "MICU"

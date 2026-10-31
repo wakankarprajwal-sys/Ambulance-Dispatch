@@ -1,0 +1,91 @@
+from typing import Optional, List, Any
+from pydantic import BaseModel, Field
+
+# ── Generic Response Envelope ────────────────────────────────────────────────
+class APIResponse(BaseModel):
+    success: bool = True
+    message: str = "Success"
+    data: Optional[Any] = None
+
+# ── Auth Schemas ─────────────────────────────────────────────────────────────
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+class DriverLoginRequest(BaseModel):
+    username: str
+    password: str
+
+# ── Emergency Schemas ────────────────────────────────────────────────────────
+class CreateEmergencyRequest(BaseModel):
+    caller_name: Optional[str] = "Unknown Caller"
+    patient_name: Optional[str] = None
+    contact_number: Optional[str] = ""
+    location_description: Optional[str] = ""
+    address: Optional[str] = None
+    latitude: float
+    longitude: float
+    severity: Optional[str] = "MEDIUM"
+    emergency_type: Optional[str] = "MEDICAL"
+    notes: Optional[str] = ""
+    additional_info: Optional[str] = None
+
+class UpdateEmergencyStatusRequest(BaseModel):
+    status: str
+    notes: Optional[str] = ""
+
+class CancelEmergencyRequest(BaseModel):
+    reason: Optional[str] = "Cancelled by dispatcher"
+
+# ── Dispatch Schemas ─────────────────────────────────────────────────────────
+class AssignRequest(BaseModel):
+    request_id: int
+    ambulance_id: int
+    hospital_id: Optional[int] = None
+    route_path: Optional[List[str]] = []
+    eta_minutes: Optional[float] = 0.0
+    distance_km: Optional[float] = 0.0
+
+# ── Ambulance & Driver Schemas ───────────────────────────────────────────────
+class AmbulanceStatusRequest(BaseModel):
+    status: str
+
+class CreateAmbulanceRequest(BaseModel):
+    ambulance_id: str
+    unit_type: str
+    registration_number: str
+    driver_name: str
+    driver_phone: str
+    username: str
+    password: str
+
+class DriverLocationUpdateRequest(BaseModel):
+    latitude: float
+    longitude: float
+    current_node: Optional[str] = None
+
+class DriverStatusUpdateRequest(BaseModel):
+    status: Optional[str] = None
+    duty_status: Optional[str] = None
+
+# ── Helpline & SMS Schemas ───────────────────────────────────────────────────
+class HelplineSimulateRequest(BaseModel):
+    phone_number: str
+    message: Optional[str] = ""
+
+class LocationRequestCreate(BaseModel):
+    phone: Optional[str] = None
+    contact_number: Optional[str] = None
+    emergencyId: Optional[str] = None
+    emergency_id: Optional[int] = None
+
+class LocationConsentRequest(BaseModel):
+    token: str
+    latitude: float
+    longitude: float
+    accuracy: Optional[float] = None
+    emergency_id: Optional[int] = None
+
+class AITriageRequest(BaseModel):
+    description: str
+    caller_info: Optional[str] = ""
