@@ -71,7 +71,7 @@ def _make_ambulance(db, amb_id: str, node: str, status: str = "AVAILABLE"):
 class TestComputeNodeHourlyProbabilities:
 
     def test_empty_db_returns_zero_probabilities(self, db):
-        result = heatmap_service.compute_node_hourly_probabilities(db)
+        result = heatmap_service.compute_node_hourly_probabilities(db, pure_db=True)
         assert isinstance(result, dict)
         assert len(result) > 0
         for node_id, probs in result.items():
@@ -80,7 +80,7 @@ class TestComputeNodeHourlyProbabilities:
 
     def test_single_node_single_hour_gives_max_probability(self, db):
         _make_request(db, "N01", 10, 1)
-        result = heatmap_service.compute_node_hourly_probabilities(db)
+        result = heatmap_service.compute_node_hourly_probabilities(db, pure_db=True)
         # N01 hour 10 should be 1.0 (max = 1 incident)
         assert result["N01"][10] == pytest.approx(1.0)
         # All other hours for N01 should be 0
@@ -95,20 +95,20 @@ class TestComputeNodeHourlyProbabilities:
         for i in range(2):
             _make_request(db, "N02", 8, i)
 
-        result = heatmap_service.compute_node_hourly_probabilities(db)
+        result = heatmap_service.compute_node_hourly_probabilities(db, pure_db=True)
         # Global max = 4 (N01@8)
         assert result["N01"][8] == pytest.approx(1.0)
         assert result["N02"][8] == pytest.approx(0.5)
 
     def test_all_nodes_returned(self, db):
-        result = heatmap_service.compute_node_hourly_probabilities(db)
+        result = heatmap_service.compute_node_hourly_probabilities(db, pure_db=True)
         expected_nodes = set(heatmap_service.NODE_COORDINATES.keys())
         assert expected_nodes == set(result.keys())
 
     def test_probabilities_are_in_0_1_range(self, db):
         for i in range(5):
             _make_request(db, "N05", i % 24, i)
-        result = heatmap_service.compute_node_hourly_probabilities(db)
+        result = heatmap_service.compute_node_hourly_probabilities(db, pure_db=True)
         for node_id, probs in result.items():
             for p in probs:
                 assert 0.0 <= p <= 1.0, f"{node_id} has out-of-range probability {p}"

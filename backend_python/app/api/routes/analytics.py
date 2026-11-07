@@ -175,3 +175,21 @@ def get_node_history(
         "message": f"Node history for {node_id}",
         "data": history
     }
+
+
+@router.get("/heatmap/demand")
+def get_heatmap_demand(
+    hour: Optional[int] = Query(None, ge=0, le=23, description="Hour of day (0-23). Defaults to current UTC hour."),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Fleet coverage & demand analysis:
+    Identifies sectors in Pune where ambulances are critically LOW or NEEDED.
+    """
+    data = heatmap_service.get_area_coverage_and_demand(db, hour)
+    return {
+        "success": True,
+        "message": "Area demand and ambulance shortage analysis retrieved",
+        "data": data
+    }

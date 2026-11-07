@@ -22,6 +22,7 @@ import {
   ArrowUpDown,
   Navigation,
   AlertTriangle,
+  Flame,
   X,
   History,
   Route,
@@ -103,9 +104,14 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [stagingSuggestion, setStagingSuggestion] = useState<{node_id:string;name:string;lat:number;lng:number;probability:number}|null>(null);
   const [stagingLoading, setStagingLoading] = useState(false);
 
+  // Dedicated Heatmap & Ambulance Demand state
+  const [heatmapHour, setHeatmapHour] = useState<number>(new Date().getHours());
+  const [heatmapDemandData, setHeatmapDemandData] = useState<any>(null);
+  const [heatmapDemandLoading, setHeatmapDemandLoading] = useState(false);
+
   // Filters, Search & Sorting
   const [filter, setFilter] = useState<'pending' | 'active' | 'all' | 'cancelled'>('pending');
-  const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'analytics'>('dispatch');
+  const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'heatmap' | 'analytics'>('dispatch');
   const [mobileDispatchView, setMobileDispatchView] = useState<'queue' | 'map' | 'action'>('queue');
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('HSP-001');
   const [searchFilter, setSearchFilter] = useState('');
@@ -186,6 +192,27 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       ...prev.slice(0, 49),
     ]);
   };
+
+  const loadHeatmapDemand = async (hr?: number) => {
+    try {
+      setHeatmapDemandLoading(true);
+      const targetHr = hr !== undefined ? hr : heatmapHour;
+      const res = await api.getHeatmapDemand(token, targetHr);
+      if (res?.data) {
+        setHeatmapDemandData(res.data);
+      }
+    } catch (err) {
+      console.warn('Failed to load heatmap demand:', err);
+    } finally {
+      setHeatmapDemandLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'heatmap') {
+      loadHeatmapDemand(heatmapHour);
+    }
+  }, [activeTab, heatmapHour]);
 
   const refreshData = async (silent = false) => {
     try {
@@ -835,6 +862,20 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             }`}
           >
             <Building2 className="w-3.5 h-3.5" /> HOSPITALS ({VERIFIED_PUNE_HOSPITALS.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('heatmap')}
+            className={`px-3 py-1.5 transition cursor-pointer flex items-center gap-1.5 text-[11px] ${
+              activeTab === 'heatmap' ? 'is-active text-orange-400' : 'hover:text-white'
+            }`}
+            title="Predictive Incident Heatmap & Ambulance Shortage Sentry"
+          >
+            <Flame className="w-3.5 h-3.5 text-orange-500 animate-pulse" /> HEATMAP &amp; DEMAND
+            {heatmapDemandData?.critical_shortage_sectors > 0 && (
+              <span className="bg-rose-500/30 text-rose-300 border border-rose-500/50 text-[9px] px-1.5 py-0.2 rounded font-mono font-bold">
+                {heatmapDemandData.critical_shortage_sectors} DEFICIT
+              </span>
+            )}
           </button>
           <button
             onClick={() => setActiveTab('analytics')}
@@ -2506,6 +2547,237 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       )}
 
       {/* ========================================================================= */}
+      {/* ========================================================================= */}
+      {/* TAB: PREDICTIVE HEATMAP & AMBULANCE SHORTAGE DEMAND */}
+      {/* ========================================================================= */}
+      {activeTab === 'heatmap' && (
+        <div className="p-4 flex-1 space-y-4">
+          {/* Top KPI Bar */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 font-mono">
+            <div className="ops-panel p-3 border-l-4 border-l-rose-500 bg-resq-900/60">
+              <span className="text-[10px] text-resq-400 uppercase tracking-widest block">Critical Shortage Areas</span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-black text-rose-400">{heatmapDemandData?.critical_shortage_sectors ?? 0}</span>
+                <span className="text-[10px] text-resq-400">Sectors with &lt; required idle units</span>
+              </div>
+            </div>
+
+            <div className="ops-panel p-3 border-l-4 border-l-amber-500 bg-resq-900/60">
+              <span className="text-[10px] text-resq-400 uppercase tracking-widest block">Ambulances Needed</span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-black text-amber-300">{heatmapDemandData?.total_deficit_count ?? 0}</span>
+                <span className="text-[10px] text-resq-400">Total units to stage for safe buffer</span>
+              </div>
+            </div>
+
+            <div className="ops-panel p-3 border-l-4 border-l-emerald-500 bg-resq-900/60">
+              <span className="text-[10px] text-resq-400 uppercase tracking-widest block">Available Standby Units</span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-black text-emerald-400">
+                  {displayAmbulances.filter((a) => a.status === 'AVAILABLE').length}
+                </span>
+                <span className="text-[10px] text-resq-400">of {displayAmbulances.length} fleet units</span>
+              </div>
+            </div>
+
+            <div className="ops-panel p-3 border-l-4 border-l-cyan-500 bg-resq-900/60">
+              <span className="text-[10px] text-resq-400 uppercase tracking-widest block">Active Analysis Hour</span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-black text-cyan-300">{String(heatmapHour).padStart(2, '0')}:00</span>
+                <span className="text-[10px] text-resq-400">
+                  {8 <= heatmapHour && heatmapHour <= 11 ? 'Morning Commute Peak' : 17 <= heatmapHour && heatmapHour <= 21 ? 'Evening Rush Peak' : 'Standard Watch'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Time Machine & Preset Scrub Bar */}
+          <div className="ops-panel p-3 bg-resq-950 flex flex-wrap items-center justify-between gap-3 border border-resq-800">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
+                <Flame className="w-4 h-4 text-orange-400" />
+                <span className="text-xs font-mono font-bold text-resq-200 uppercase tracking-wider">Predictive Incident Hour:</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={23}
+                value={heatmapHour}
+                onChange={(e) => setHeatmapHour(Number(e.target.value))}
+                className="w-48 accent-orange-500 cursor-pointer"
+              />
+              <span className="text-sm font-mono font-black text-orange-400 bg-orange-950/60 px-2 py-0.5 border border-orange-500/40 rounded">
+                {String(heatmapHour).padStart(2, '0')}:00
+              </span>
+            </div>
+
+            {/* Quick Presets */}
+            <div className="flex items-center gap-1.5 text-[10px] font-mono">
+              <span className="text-resq-400 uppercase mr-1">Presets:</span>
+              <button
+                onClick={() => setHeatmapHour(new Date().getHours())}
+                className="px-2 py-1 bg-resq-900 hover:bg-resq-800 text-resq-200 border border-resq-700 cursor-pointer transition"
+              >
+                Now ({String(new Date().getHours()).padStart(2, '0')}:00)
+              </button>
+              <button
+                onClick={() => setHeatmapHour(9)}
+                className="px-2 py-1 bg-resq-900 hover:bg-resq-800 text-amber-300 border border-amber-500/40 cursor-pointer transition"
+              >
+                Morning Rush (09:00)
+              </button>
+              <button
+                onClick={() => setHeatmapHour(19)}
+                className="px-2 py-1 bg-resq-900 hover:bg-resq-800 text-rose-300 border border-rose-500/40 cursor-pointer transition"
+              >
+                Evening Peak (19:00)
+              </button>
+              <button
+                onClick={() => setHeatmapHour(3)}
+                className="px-2 py-1 bg-resq-900 hover:bg-resq-800 text-blue-300 border border-blue-500/40 cursor-pointer transition"
+              >
+                Night (03:00)
+              </button>
+              <button
+                onClick={() => loadHeatmapDemand(heatmapHour)}
+                className="ml-2 px-2.5 py-1 bg-ops-teal/20 hover:bg-ops-teal/30 text-ops-teal border border-ops-teal/40 flex items-center gap-1 cursor-pointer transition"
+              >
+                {heatmapDemandLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Refresh Sentry'}
+              </button>
+            </div>
+          </div>
+
+          {/* Main Grid: Live Interactive Map (Left) + Demand Shortage Table (Right) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Left 7 Cols: Full Predictive Google Map */}
+            <div className="lg:col-span-7 ops-panel overflow-hidden border border-resq-800 shadow-xl flex flex-col">
+              <div className="p-2.5 bg-resq-900 border-b border-resq-800 flex justify-between items-center text-xs font-mono">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse" />
+                  <span className="font-bold text-resq-100 uppercase tracking-wider">Spatial Risk Map &amp; Fleet Presence</span>
+                </div>
+                <span className="text-[10px] text-resq-400">Click any hotspot zone for node telemetry</span>
+              </div>
+              <div className="flex-1 min-h-[520px]">
+                <PuneMap
+                  height="520px"
+                  ambulances={displayAmbulances}
+                  hospitals={hospitals}
+                  externalHeatmapEnabled={true}
+                  externalHeatmapHour={heatmapHour}
+                  externalHeatmapData={heatmapDemandData?.all_areas || []}
+                  onAmbulanceSelect={(amb: any) => setSelectedAmbulanceDetails(amb as SimulatedAmbulanceState)}
+                />
+              </div>
+            </div>
+
+            {/* Right 5 Cols: Area Deficit & Ambulance Shortage List */}
+            <div className="lg:col-span-5 ops-panel p-3 flex flex-col justify-between border border-resq-800 max-h-[565px] overflow-hidden">
+              <div className="space-y-2">
+                <div className="flex justify-between items-center border-b border-resq-800 pb-2">
+                  <div>
+                    <h3 className="font-mono font-bold text-xs uppercase text-resq-100 tracking-wider flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5 text-rose-500" /> Sector Demand &amp; Shortage Analysis
+                    </h3>
+                    <p className="text-[10px] text-resq-400 font-mono">Real-time gap between predicted emergency risk &amp; available standby fleet</p>
+                  </div>
+                </div>
+
+                {/* Sector Cards Scrollable List */}
+                <div className="space-y-2 max-h-[460px] overflow-y-auto pr-1">
+                  {heatmapDemandData?.deficit_areas && heatmapDemandData.deficit_areas.length > 0 ? (
+                    heatmapDemandData.deficit_areas.map((sec: any) => (
+                      <div
+                        key={sec.node_id}
+                        className="p-2.5 bg-resq-950 border border-rose-500/40 rounded space-y-2 hover:border-rose-400 transition"
+                      >
+                        <div className="flex justify-between items-start">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-black text-xs text-rose-300">{sec.node_id}</span>
+                              <span className="text-xs font-semibold text-resq-100">{sec.name}</span>
+                            </div>
+                            <span className="text-[10px] font-mono text-resq-400 block mt-0.5">
+                              Predicted Risk: <strong className="text-orange-400">{Math.round(sec.incident_risk * 100)}%</strong>
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 bg-rose-500/20 text-rose-400 border border-rose-500/40 text-[9px] font-mono font-bold uppercase rounded">
+                            {sec.deficit_count} NEEDED
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1 bg-resq-900/60 p-1.5 text-[10px] font-mono border border-resq-800 text-center">
+                          <div>
+                            <span className="text-resq-500 block text-[9px]">AVAILABLE</span>
+                            <span className={sec.available_ambulances === 0 ? 'text-rose-400 font-bold' : 'text-emerald-400 font-bold'}>
+                              {sec.available_ambulances} units
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-resq-500 block text-[9px]">MIN REQUIRED</span>
+                            <span className="text-resq-200 font-bold">{sec.required_ambulances} units</span>
+                          </div>
+                          <div>
+                            <span className="text-resq-500 block text-[9px]">STATUS</span>
+                            <span className="text-rose-400 font-bold">DEFICIT</span>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-between items-center pt-1 text-[10px] font-mono">
+                          <span className="text-resq-500 text-[9px]">Reposition nearest available ambulance here</span>
+                          <button
+                            onClick={() => {
+                              const avail = displayAmbulances.find((a) => a.status === 'AVAILABLE');
+                              if (avail) {
+                                setSelectedAmbulanceDetails(avail);
+                                setActiveTab('dispatch');
+                              }
+                            }}
+                            className="px-2 py-1 bg-orange-950/80 hover:bg-orange-900 text-orange-300 border border-orange-500/50 text-[10px] cursor-pointer transition flex items-center gap-1"
+                          >
+                            Stage Available Unit &rarr;
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="p-6 text-center text-resq-400 font-mono text-xs">
+                      {heatmapDemandLoading ? (
+                        <div className="flex items-center justify-center gap-2">
+                          <Loader2 className="w-4 h-4 animate-spin text-ops-cyan" /> Analyzing sector demand...
+                        </div>
+                      ) : (
+                        <div className="text-emerald-400">
+                          <ShieldCheck className="w-8 h-8 mx-auto mb-2 text-emerald-400" />
+                          Fleet coverage is optimal across all sectors for {String(heatmapHour).padStart(2, '0')}:00.
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Adequate / Surplus Sectors Accordion / Info */}
+                  {heatmapDemandData?.adequate_areas && heatmapDemandData.adequate_areas.length > 0 && (
+                    <div className="pt-2">
+                      <span className="text-[10px] font-mono text-resq-400 uppercase tracking-widest block mb-1">
+                        Sectors with Adequate Coverage ({heatmapDemandData.adequate_areas.length})
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 text-[10px] font-mono">
+                        {heatmapDemandData.adequate_areas.slice(0, 6).map((sec: any) => (
+                          <div key={sec.node_id} className="p-1.5 bg-resq-950 border border-resq-800 flex justify-between">
+                            <span className="text-resq-300 truncate max-w-[100px]">{sec.name}</span>
+                            <span className="text-emerald-400">{sec.available_ambulances} amb</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 4: System Analytics & Audit Logs */}
       {/* ========================================================================= */}
       {activeTab === 'analytics' && (

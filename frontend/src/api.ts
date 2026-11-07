@@ -163,6 +163,26 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
+  getHeatmap: (token: string, hour?: number) =>
+    safeFetch(`/analytics/heatmap${hour !== undefined ? `?hour=${hour}` : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  getHeatmapDemand: (token: string, hour?: number) =>
+    safeFetch(`/analytics/heatmap/demand${hour !== undefined ? `?hour=${hour}` : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  getHeatmapFull: (token: string) =>
+    safeFetch('/analytics/heatmap/full', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  suggestStaging: (token: string, ambulanceId: string | number, hour?: number) =>
+    safeFetch(`/dispatch/suggest-staging/${ambulanceId}${hour !== undefined ? `?hour=${hour}` : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
   getRecommendation: (token: string, emergencyId: string) =>
     safeFetch(`/dispatch/recommend/${emergencyId}`, {
       headers: { Authorization: `Bearer ${token}` },

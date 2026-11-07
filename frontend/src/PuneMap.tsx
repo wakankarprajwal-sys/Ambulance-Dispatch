@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
 import { isPointInPuneServiceArea } from './serviceArea';
 import { reverseGeocodePune } from './placesService';
+import { api } from './api';
 import { Maximize2, Layers, AlertTriangle } from 'lucide-react';
 import { getHospitalBedSummary } from './hospitalData';
 import type { TrafficSegment } from './trafficRoutingService';
@@ -79,6 +80,9 @@ export interface MapViewProps {
   isDraggableMarker?: boolean;
   showServiceBoundary?: boolean;
   autoFitRouteTrigger?: any;
+  externalHeatmapEnabled?: boolean;
+  externalHeatmapHour?: number;
+  externalHeatmapData?: any[];
 }
 
 // ---------------------------------------------------------------------------
@@ -363,6 +367,9 @@ export const PuneMap: React.FC<MapViewProps> = ({
   height = '420px',
   isDraggableMarker = false,
   autoFitRouteTrigger,
+  externalHeatmapEnabled,
+  externalHeatmapHour,
+  externalHeatmapData,
 }) => {
   const [mapReady, setMapReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -388,9 +395,17 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(true);
 
   // Predictive Heatmap state
-  const [heatmapEnabled, setHeatmapEnabled] = useState(false);
-  const [heatmapHour, setHeatmapHour] = useState<number>(new Date().getHours());
-  const [heatmapData, setHeatmapData] = useState<Array<{ node_id: string; name: string; lat: number; lng: number; probability: number }>>([]);
+  const [internalHeatmapEnabled, setInternalHeatmapEnabled] = useState(false);
+  const [internalHeatmapHour, setInternalHeatmapHour] = useState<number>(new Date().getHours());
+  const [internalHeatmapData, setInternalHeatmapData] = useState<Array<{ node_id: string; name: string; lat: number; lng: number; probability: number }>>([]);
+  
+  const heatmapEnabled = externalHeatmapEnabled !== undefined ? externalHeatmapEnabled : internalHeatmapEnabled;
+  const setHeatmapEnabled = setInternalHeatmapEnabled;
+  const heatmapHour = externalHeatmapHour !== undefined ? externalHeatmapHour : internalHeatmapHour;
+  const setHeatmapHour = setInternalHeatmapHour;
+  const heatmapData = externalHeatmapData !== undefined && externalHeatmapData.length > 0 ? externalHeatmapData : internalHeatmapData;
+  // const setHeatmapData = setInternalHeatmapData;
+
   const heatmapCirclesRef = useRef<google.maps.Circle[]>([]);
 
   // Misc refs
@@ -468,18 +483,25 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
   // ---- Heatmap: fetch data from backend -------------------------------------
   useEffect(() => {
-    if (!heatmapEnabled) return;
-    const token = localStorage.getItem('resqgrid_token');
-    if (!token) return;
-    fetch(`/api/analytics/heatmap?hour=${heatmapHour}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then((r) => r.json())
-      .then((json) => {
-        if (json.success) setHeatmapData(json.data);
+    if (!heatmapEnabled) {
+      heatmapCirclesRef.current.forEach((c) => c.setMap(null));
+      heatmapCirclesRef.current = [];
+      return;
+    }
+    if (externalHeatmapData && externalHeatmapData.length > 0) return;
+
+    const token = localStorage.getItem('resqgrid_token') || '';
+    api.getHeatmap(token, heatmapHour)
+      .then((res: any) => {
+        const list = res?.data || (Array.isArray(res) ? res : []);
+        if (list && list.length > 0) {
+          setInternalHeatmapData(list);
+        }
       })
-      .catch(() => {/* silent on network error */});
-  }, [heatmapEnabled, heatmapHour]);
+      .catch((err) => {
+        console.warn('[PuneMap] Heatmap fetch failed:', err);
+      });
+  }, [heatmapEnabled, heatmapHour, externalHeatmapData]);
 
   // ---- Heatmap: render/clear circles on map ---------------------------------
   useEffect(() => {
@@ -490,26 +512,61 @@ export const PuneMap: React.FC<MapViewProps> = ({
     if (!heatmapEnabled || !mapRef.current || heatmapData.length === 0) return;
 
     heatmapData.forEach((entry) => {
-      if (entry.probability <= 0) return;
-      const opacity = Math.max(0.08, Math.min(0.72, entry.probability * 0.8));
-      // Color: green (low) → amber (medium) → red (high)
-      const r = Math.round(255 * Math.min(1, entry.probability * 2));
-      const g = Math.round(255 * Math.min(1, (1 - entry.probability) * 2));
-      const color = `rgb(${r},${g},40)`;
-      const radius = 400 + entry.probability * 1200;
+      const prob = entry.probability || entry.incident_risk || 0;
+      if (prob <= 0) return;
+      
+      // Dynamic visual styling based on risk severity
+      let fillColor = '#10b981'; // Green (Low Risk)
+      let strokeColor = '#059669';
+      let radius = 700;
+      let opacity = 0.35;
+
+      if (prob >= 0.70) {
+        fillColor = '#ef4444'; // Red (Critical Risk)
+        strokeColor = '#b91c1c';
+        radius = 1600;
+        opacity = 0.55;
+      } else if (prob >= 0.45) {
+        fillColor = '#f59e0b'; // Amber (Elevated Risk)
+        strokeColor = '#d97706';
+        radius = 1200;
+        opacity = 0.45;
+      } else if (prob >= 0.20) {
+        fillColor = '#3b82f6'; // Blue / Teal (Moderate)
+        strokeColor = '#2563eb';
+        radius = 900;
+        opacity = 0.40;
+      }
 
       const circle = new google.maps.Circle({
         map: mapRef.current!,
         center: { lat: entry.lat, lng: entry.lng },
         radius,
-        fillColor: color,
+        fillColor,
         fillOpacity: opacity,
-        strokeColor: color,
-        strokeOpacity: opacity * 0.6,
-        strokeWeight: 1,
-        clickable: false,
-        zIndex: 1,
+        strokeColor,
+        strokeOpacity: 0.8,
+        strokeWeight: 2,
+        clickable: true,
+        zIndex: 2,
       });
+
+      // Show info window on click of hotspot circle
+      circle.addListener('click', () => {
+        if (!infoWindowRef.current) infoWindowRef.current = new google.maps.InfoWindow();
+        const contentStr = `
+          <div style="font-family: monospace; padding: 6px; color: #0f172a;">
+            <div style="font-weight: bold; font-size: 13px; color: #b91c1c; text-transform: uppercase;">${entry.name} (${entry.node_id})</div>
+            <div style="font-size: 11px; margin-top: 4px;">Incident Probability: <strong>${Math.round(prob * 100)}%</strong></div>
+            ${entry.available_ambulances !== undefined ? `<div style="font-size: 11px; color: ${entry.available_ambulances === 0 ? '#dc2626' : '#16a34a'};">Available Fleet: <strong>${entry.available_ambulances} units</strong></div>` : ''}
+            ${entry.deficit_count ? `<div style="font-size: 11px; color: #dc2626; font-weight: bold;">Status: SHORTAGE (${entry.deficit_count} needed)</div>` : ''}
+          </div>
+        `;
+        infoWindowRef.current.setContent(contentStr);
+        infoWindowRef.current.setPosition({ lat: entry.lat, lng: entry.lng });
+        infoWindowRef.current.open(mapRef.current);
+      });
+
       heatmapCirclesRef.current.push(circle);
     });
 
