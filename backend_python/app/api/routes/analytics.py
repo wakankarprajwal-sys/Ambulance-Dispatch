@@ -78,10 +78,19 @@ def ai_triage_analysis(body: AITriageRequest):
         "Do not offer solid foods or drinks until paramedics arrive."
     ]
 
-    if any(k in desc for k in ["heart attack", "chest pain", "unconscious", "not breathing", "stroke", "severe bleeding"]):
+    if any(k in desc for k in ["baby", "infant", "newborn", "premature", "neonatal", "delivery", "pediatric"]):
+        severity = "CRITICAL"
+        etype = "NEONATAL"
+        unit = "NEWBORN"
+        instructions = [
+            "Keep the infant or newborn warm and dry; wrap in clean warm blankets immediately.",
+            "Clear mouth and nose gently if fluids are obstructing the airway.",
+            "Do not give any oral fluids or medications until specialized neonatal team arrives."
+        ]
+    elif any(k in desc for k in ["heart attack", "chest pain", "unconscious", "not breathing", "stroke", "severe bleeding"]):
         severity = "CRITICAL"
         etype = "CARDIAC" if "chest" in desc or "heart" in desc else "TRAUMA"
-        unit = "MICU"
+        unit = "ALS"
         instructions = [
             "If unresponsive with no breathing, initiate CPR immediately (100-120 compressions/min).",
             "If chest pain is suspected cardiac, have patient rest completely; loosen tight clothing.",

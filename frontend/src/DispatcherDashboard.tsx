@@ -43,6 +43,9 @@ import {
   calculateTrafficAwareRoute,
 } from './trafficRoutingService';
 import type { TrafficRouteResult } from './trafficRoutingService';
+import blsAmbulanceImg from './assets/ambulance_bls.svg';
+import alsAmbulanceImg from './assets/ambulance_als.svg';
+import newbornAmbulanceImg from './assets/ambulance_newborn.svg';
 import { fetchRoadRouteMatrix } from './routingService';
 import { formatDistance, formatEta, formatEtaCompact } from './formatters';
 import {
@@ -1841,6 +1844,44 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   >
                     <X className="w-3 h-3" /> Dismiss
                   </button>
+                </div>
+
+                {/* Ambulance Vehicle Showcase & Dedicated Type Badge */}
+                <div className="relative rounded-lg overflow-hidden border border-resq-700 bg-resq-950 shadow-md">
+                  <img
+                    src={
+                      selectedAmbulanceDetails.type === 'NEWBORN'
+                        ? newbornAmbulanceImg
+                        : selectedAmbulanceDetails.type === 'ALS' || selectedAmbulanceDetails.type === 'MICU'
+                        ? alsAmbulanceImg
+                        : blsAmbulanceImg
+                    }
+                    alt={`${selectedAmbulanceDetails.type} Ambulance Vehicle`}
+                    className="w-full h-36 object-contain bg-slate-950/80 p-1.5"
+                  />
+                  <div className="absolute top-2 left-2 flex items-center gap-1.5 bg-black/85 backdrop-blur-md px-2.5 py-1 rounded border border-white/10 shadow">
+                    <span className={`w-2 h-2 rounded-full animate-pulse ${
+                      selectedAmbulanceDetails.type === 'NEWBORN' ? 'bg-emerald-400'
+                        : selectedAmbulanceDetails.type === 'ALS' || selectedAmbulanceDetails.type === 'MICU' ? 'bg-rose-500'
+                        : 'bg-sky-400'
+                    }`} />
+                    <span className="font-mono font-bold text-[10px] tracking-wider text-white uppercase">
+                      {selectedAmbulanceDetails.type === 'NEWBORN' ? 'Neonatal / Newborn Unit'
+                        : selectedAmbulanceDetails.type === 'ALS' ? 'Advanced Life Support (ALS)'
+                        : selectedAmbulanceDetails.type === 'MICU' ? 'Mobile ICU Unit'
+                        : 'Basic Life Support (BLS)'}
+                    </span>
+                  </div>
+                  <div className="p-2.5 bg-resq-900/60 border-t border-resq-800 flex justify-between items-center text-[11px]">
+                    <span className="text-resq-400 font-mono">Payload Capability:</span>
+                    <span className="font-semibold text-resq-100 font-mono">
+                      {selectedAmbulanceDetails.type === 'NEWBORN'
+                        ? 'Transport Incubator + Nitric Oxide'
+                        : selectedAmbulanceDetails.type === 'ALS' || selectedAmbulanceDetails.type === 'MICU'
+                        ? 'Defibrillator + Ventilator + ECG'
+                        : 'Oxygen + Foldable Stretcher'}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Driver Info */}

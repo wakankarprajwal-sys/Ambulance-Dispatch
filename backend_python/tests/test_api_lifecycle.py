@@ -111,4 +111,4 @@ async def test_ai_triage():
         data = res.json()["data"]
         assert data["severity"] == "CRITICAL"
         assert data["emergency_type"] == "CARDIAC"
-        assert data["recommended_unit"] == "MICU"
+        assert data["recommended_unit"] == "ALS"

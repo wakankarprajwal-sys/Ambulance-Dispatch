@@ -25,7 +25,7 @@ export type AmbulanceFleetStatus =
 export interface SimulatedAmbulanceState {
   ambulance_id: string;
   vehicle_number: string;
-  type: 'ALS' | 'BLS' | 'MICU' | 'PATIENT_TRANSPORT';
+  type: 'ALS' | 'BLS' | 'NEWBORN' | 'MICU' | 'PATIENT_TRANSPORT';
   current_lat: number;
   current_lng: number;
   status: AmbulanceFleetStatus;
@@ -135,7 +135,7 @@ const DEPOTS = [
 
 function generateFleet(): SimulatedAmbulanceState[] {
   const fleet: SimulatedAmbulanceState[] = [];
-  const ambTypes: ('ALS' | 'BLS' | 'MICU' | 'PATIENT_TRANSPORT')[] = ['ALS', 'BLS', 'MICU', 'ALS', 'BLS', 'PATIENT_TRANSPORT'];
+  const ambTypes: ('ALS' | 'BLS' | 'NEWBORN')[] = ['BLS', 'ALS', 'NEWBORN'];
 
   // 1. Group A: 46 Stationary Available Ambulances
   for (let i = 1; i <= 46; i++) {
@@ -161,11 +161,11 @@ function generateFleet(): SimulatedAmbulanceState[] {
       driver_id: `DRV-${100 + i}`,
       driver_phone: phone,
       equipment:
-        type === 'MICU'
-          ? 'Full ICU Suite, Multipara, Ventilator, Defibrillator'
+        type === 'NEWBORN'
+          ? 'Transport Incubator with Temperature Control, Neonatal Ventilator, Pulse Oximeter, Radiant Warmer'
           : type === 'ALS'
-          ? 'Oxygen, Cardiac Defibrillator, 12-Lead ECG, Ventilator'
-          : 'Oxygen, First Aid Kit, Stretcher, Splints',
+          ? 'Transport Ventilator, Multi-parameter Cardiac Monitor, Defibrillator (Biphasic), IV Infusion Pump'
+          : 'Basic Stretcher, Oxygen Cylinder (Type D), First Aid Kit, Bag Valve Mask, AED',
       station_name: hub.name,
       route_coordinates: [[lat, lng]],
       current_point_index: 0,
@@ -184,7 +184,7 @@ function generateFleet(): SimulatedAmbulanceState[] {
     const mission = TRANSPORT_MISSIONS[missionIdx];
     const idStr = `AMB-${String(i).padStart(3, '0')}`;
     const vehNum = `MH12-AB-${1000 + i}`;
-    const type: 'ALS' | 'BLS' | 'MICU' = i % 3 === 0 ? 'MICU' : i % 2 === 0 ? 'ALS' : 'BLS';
+    const type: 'ALS' | 'BLS' | 'NEWBORN' = i % 3 === 0 ? 'NEWBORN' : i % 2 === 0 ? 'ALS' : 'BLS';
     const driver = `${FIRST_NAMES[(i - 1) % FIRST_NAMES.length]} ${LAST_NAMES[(i - 1) % LAST_NAMES.length]}`;
     const phone = `98765432${String(i).padStart(2, '0')}`;
 

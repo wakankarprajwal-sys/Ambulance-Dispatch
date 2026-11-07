@@ -84,13 +84,55 @@ export interface MapViewProps {
 // ---------------------------------------------------------------------------
 // Color helpers
 // ---------------------------------------------------------------------------
+function getAmbulanceSvgIcon(type: string): string {
+  if (type === 'NEWBORN') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#064e3b;display:block">
+      <rect width="500" height="300" rx="16" fill="#064e3b"/>
+      <path d="M 75 200 L 75 105 Q 75 90 95 90 L 310 90 L 360 135 L 415 145 Q 430 150 430 170 L 430 210 L 75 210 Z" fill="#ffffff"/>
+      <path d="M 315 105 L 360 138 L 315 138 Z" fill="#0f172a"/>
+      <path d="M 368 140 L 410 146 L 410 168 L 368 168 Z" fill="#1e293b"/>
+      <path d="M 75 158 L 430 158 L 430 182 L 75 182 Z" fill="#10b981"/>
+      <circle cx="145" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+      <circle cx="365" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+      <text x="210" y="135" font-family="monospace" font-size="28" font-weight="900" fill="#064e3b">NEWBORN NICU</text>
+      <text x="180" y="176" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">NEONATAL INCUBATOR</text>
+    </svg>`;
+  }
+  if (type === 'ALS' || type === 'MICU') {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#2d1515;display:block">
+      <rect width="500" height="300" rx="16" fill="#2d1515"/>
+      <path d="M 70 200 L 70 95 Q 70 85 85 85 L 290 85 L 300 115 L 370 135 L 420 145 Q 435 150 435 170 L 435 210 L 70 210 Z" fill="#ffffff"/>
+      <path d="M 305 118 L 365 138 L 305 138 Z" fill="#0f172a"/>
+      <path d="M 372 140 L 415 146 L 415 168 L 372 168 Z" fill="#1e293b"/>
+      <path d="M 70 155 L 435 155 L 435 180 L 70 180 Z" fill="#dc2626"/>
+      <circle cx="145" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+      <circle cx="365" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+      <text x="230" y="135" font-family="monospace" font-size="30" font-weight="900" fill="#dc2626">ALS UNIT</text>
+      <text x="175" y="174" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">ADVANCED LIFE SUPPORT</text>
+    </svg>`;
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#1e293b;display:block">
+    <rect width="500" height="300" rx="16" fill="#1e293b"/>
+    <path d="M 80 200 L 80 120 Q 80 100 100 100 L 320 100 L 370 140 L 410 145 Q 425 150 425 170 L 425 210 L 80 210 Z" fill="#ffffff"/>
+    <path d="M 325 110 L 365 142 L 325 142 Z" fill="#0f172a"/>
+    <path d="M 372 144 L 405 147 L 405 168 L 372 168 Z" fill="#1e293b"/>
+    <path d="M 80 160 L 425 160 L 425 180 L 80 180 Z" fill="#0284c7"/>
+    <circle cx="150" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+    <circle cx="360" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
+    <text x="220" y="140" font-family="monospace" font-size="30" font-weight="900" fill="#0284c7">BLS UNIT</text>
+    <text x="210" y="174" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">BASIC LIFE SUPPORT</text>
+  </svg>`;
+}
+
 function ambulanceColor(amb: any, isSelected: boolean): string {
   if (isSelected) return '#06b6d4';
+  if (amb.type === 'NEWBORN') return '#10b981'; // Emerald for Newborn
+  if (amb.type === 'ALS' || amb.type === 'MICU') return '#ef4444'; // Red for ALS
   if (amb.status === 'TRANSPORTING') return '#ec4899';
   if (amb.status === 'EN_ROUTE')     return '#f59e0b';
   if (amb.status === 'AT_SCENE')     return '#8b5cf6';
   if (amb.status === 'MAINTENANCE')  return '#64748b';
-  return '#10b981';
+  return '#0284c7'; // Sky Blue for BLS
 }
 
 function ambulanceSize(amb: any, isSelected: boolean): number {
@@ -184,14 +226,15 @@ function buildAmbulanceInfoHtml(amb: any, isSelected: boolean, isDark = false): 
   const borderCol = isDark ? '#334155' : '#e2e8f0';
   const badgeBg = isDark ? '#1e293b' : '#f1f5f9';
 
-  return `<div style="font-family:sans-serif;min-width:200px;font-size:12px;color:${textColor}">
+  return `<div style="font-family:sans-serif;min-width:240px;max-width:280px;font-size:12px;color:${textColor}">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${borderCol};padding-bottom:4px;margin-bottom:4px">
-      <strong style="${isSelected ? 'color:#38bdf8' : `color:${textColor}`};font-size:13px">${amb.ambulance_id}</strong>
+      <strong style="${isSelected ? 'color:#38bdf8' : `color:${textColor}`};font-size:14px">${amb.ambulance_id}</strong>
       <span style="font-family:monospace;font-size:10px;background:${badgeBg};color:${textColor};padding:2px 6px;border-radius:4px">${amb.vehicle_number || 'MH-12'}</span>
     </div>
+    ${getAmbulanceSvgIcon(amb.type)}
     ${isSelected ? `<div style="background:${isDark ? '#0c4a6e' : '#cffafe'};color:${isDark ? '#7dd3fc' : '#164e63'};font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;text-align:center;margin-bottom:4px">Active Dispatch Selection</div>` : ''}
-    <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-      <span style="color:${isDark ? '#94a3b8' : '#475569'}">Type: <strong>${amb.type}</strong></span>
+    <div style="display:flex;justify-content:space-between;margin-bottom:4px;align-items:center">
+      <span style="color:${isDark ? '#94a3b8' : '#475569'}">Unit: <strong style="color:${amb.type === 'NEWBORN' ? '#10b981' : amb.type === 'ALS' ? '#ef4444' : '#0284c7'}">${amb.type === 'NEWBORN' ? 'NEWBORN (NICU)' : amb.type}</strong></span>
       <span style="${statusStyle};font-size:10px;font-weight:700;text-transform:uppercase">${amb.status === 'TRANSPORTING' ? 'Transporting Patient' : amb.status}</span>
     </div>
     <div style="font-size:11px;color:${subtextColor}">Driver: <strong>${amb.driver_name || 'Assigned Crew'}</strong></div>
@@ -341,6 +384,8 @@ export const PuneMap: React.FC<MapViewProps> = ({
   // Polyline refs
   const baseRouteRef    = useRef<google.maps.Polyline | null>(null);
   const trafficLinesRef = useRef<google.maps.Polyline[]>([]);
+  const trafficLayerRef = useRef<google.maps.TrafficLayer | null>(null);
+  const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(true);
 
   // Misc refs
   const lastFitTriggerRef = useRef<any>(null);
@@ -391,6 +436,11 @@ export const PuneMap: React.FC<MapViewProps> = ({
     mapRef.current = map;
     infoWindowRef.current = new google.maps.InfoWindow();
 
+    // Enable Google Real-Time Traffic Layer
+    const trafficLayer = new google.maps.TrafficLayer();
+    trafficLayer.setMap(map);
+    trafficLayerRef.current = trafficLayer;
+
     // Click on map blank area → location picker
     map.addListener('click', async (e: google.maps.MapMouseEvent) => {
       if (!onLocationSelect || !e.latLng) return;
@@ -403,6 +453,12 @@ export const PuneMap: React.FC<MapViewProps> = ({
       } catch (_) {}
     });
   }, [mapReady]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dynamically toggle real-time traffic layer
+  useEffect(() => {
+    if (!trafficLayerRef.current) return;
+    trafficLayerRef.current.setMap(realtimeTrafficEnabled && mapRef.current ? mapRef.current : null);
+  }, [realtimeTrafficEnabled]);
 
   // Dynamically update map style when theme changes
   useEffect(() => {
@@ -812,16 +868,31 @@ export const PuneMap: React.FC<MapViewProps> = ({
         </div>
       )}
 
-      {/* Fit Route button */}
-      {mapReady && roadGeometry.length > 1 && (
-        <div className="absolute top-10 right-2 z-[1000]">
+      {/* Fit Route & Real-Time Traffic Toggle */}
+      {mapReady && (
+        <div className="absolute top-10 right-2 z-[1000] flex flex-col gap-1.5 items-end">
+          {roadGeometry.length > 1 && (
+            <button
+              onClick={handleFitRoute}
+              className="bg-resq-900 hover:bg-resq-800 text-white text-xs font-display tracking-widest uppercase px-3 py-1.5 border border-resq-650 flex items-center gap-1.5 cursor-pointer shadow-lg"
+              title="Fit view to current road route"
+            >
+              <Maximize2 className="w-3.5 h-3.5 text-ops-cyan" />
+              <span>Fit Route</span>
+            </button>
+          )}
+
           <button
-            onClick={handleFitRoute}
-            className="bg-resq-900 hover:bg-resq-800 text-white text-xs font-display tracking-widest uppercase px-3 py-1.5 border border-resq-650 flex items-center gap-1.5 cursor-pointer"
-            title="Fit view to current road route"
+            onClick={() => setRealtimeTrafficEnabled(!realtimeTrafficEnabled)}
+            className={`text-xs font-display tracking-widest uppercase px-3 py-1.5 border flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors ${
+              realtimeTrafficEnabled
+                ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60 hover:bg-emerald-900'
+                : 'bg-resq-900/90 text-resq-400 border-resq-700 hover:bg-resq-800'
+            }`}
+            title="Toggle Live Google Real-Time Traffic Overlay"
           >
-            <Maximize2 className="w-3.5 h-3.5 text-ops-cyan" />
-            <span>Fit Route</span>
+            <span className={`w-2 h-2 rounded-full ${realtimeTrafficEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-resq-500'}`} />
+            <span>{realtimeTrafficEnabled ? 'Live Traffic: ON' : 'Live Traffic: OFF'}</span>
           </button>
         </div>
       )}
@@ -837,9 +908,9 @@ export const PuneMap: React.FC<MapViewProps> = ({
             <span className="text-[9px] text-resq-400 font-mono">70+ Fleet</span>
           </div>
           <div className="grid grid-cols-2 gap-1 py-1 border-y border-resq-750 text-[10px]">
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-emerald-500" /><span className="text-emerald-300 font-semibold text-[9px]">Available</span></div>
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-pink-500" /><span className="text-pink-300 font-semibold text-[9px]">Transporting</span></div>
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-amber-500" /><span className="text-amber-300 font-semibold text-[9px]">En Route</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-sky-500" /><span className="text-sky-300 font-semibold text-[9px]">BLS Unit</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-red-500" /><span className="text-red-300 font-semibold text-[9px]">ALS Unit</span></div>
+            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-emerald-500" /><span className="text-emerald-300 font-semibold text-[9px]">Newborn NICU</span></div>
             <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-cyan-400" /><span className="text-cyan-300 font-semibold text-[9px]">Selected Unit</span></div>
           </div>
           <div className="flex items-center justify-between pt-0.5 text-[9px]">

@@ -56,15 +56,21 @@ class DispatchService:
 
             # Equipment suitability bonus
             suitability_score = 0
-            if emergency.severity == "CRITICAL":
-                if amb.type == "MICU": suitability_score = 10
-                elif amb.type == "ALS": suitability_score = 5
+            if emergency.emergency_type in ("PREGNANCY", "NEONATAL", "PEDIATRIC") or "baby" in (emergency.additional_info or "").lower() or "infant" in (emergency.additional_info or "").lower() or "newborn" in (emergency.additional_info or "").lower():
+                if amb.type == "NEWBORN": suitability_score = 15
+                elif amb.type == "ALS": suitability_score = 6
+                elif amb.type == "BLS": suitability_score = 2
+            elif emergency.severity == "CRITICAL":
+                if amb.type == "ALS": suitability_score = 10
+                elif amb.type == "NEWBORN": suitability_score = 6
+                elif amb.type == "BLS": suitability_score = 2
             elif emergency.severity == "HIGH":
                 if amb.type == "ALS": suitability_score = 8
-                elif amb.type == "MICU": suitability_score = 5
-                elif amb.type == "BLS": suitability_score = 3
+                elif amb.type == "BLS": suitability_score = 4
+                elif amb.type == "NEWBORN": suitability_score = 3
             else:
-                if amb.type == "BLS": suitability_score = 5
+                if amb.type == "BLS": suitability_score = 6
+                elif amb.type == "ALS": suitability_score = 3
 
             driver_info = None
             if amb.driver:
