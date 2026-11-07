@@ -20,6 +20,10 @@ import {
   Loader2,
   AlertTriangle,
   X,
+  Radio,
+  MessageSquare,
+  SignalLow,
+  WifiOff,
 } from 'lucide-react';
 import heroAmbulanceImg from './assets/ambulance.jpg';
 
@@ -56,6 +60,56 @@ const STAGES = [
 
 export const PatientPortal: React.FC = () => {
   const { toast } = useToast();
+
+  // Zero-Internet Rural Offline Mode
+  const [isOffline, setIsOffline] = useState(!navigator.onLine);
+  const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const [offlineSmsType, setOfflineSmsType] = useState('MEDICAL');
+  const [offlineName, setOfflineName] = useState('');
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const triggerOfflineSmsSos = (emergencyType = 'MEDICAL', callerName = '') => {
+    let lat = coords[0];
+    let lng = coords[1];
+
+    if ('geolocation' in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          lat = pos.coords.latitude;
+          lng = pos.coords.longitude;
+          dispatchSms(lat, lng, emergencyType, callerName);
+        },
+        () => {
+          dispatchSms(lat, lng, emergencyType, callerName);
+        },
+        { enableHighAccuracy: true, timeout: 2500 }
+      );
+    } else {
+      dispatchSms(lat, lng, emergencyType, callerName);
+    }
+  };
+
+  const dispatchSms = (lat: number, lng: number, type: string, name: string) => {
+    const cleanName = (name || form.name || 'Rural Citizen').trim();
+    const smsBody = `RESQ SOS ${type} LAT:${lat.toFixed(5)} LNG:${lng.toFixed(5)} NAME:${cleanName}`;
+    const helplineNumber = '108';
+
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+    const separator = isIOS ? '&' : '?';
+    const smsUri = `sms:${helplineNumber}${separator}body=${encodeURIComponent(smsBody)}`;
+
+    window.location.href = smsUri;
+  };
 
   // Selected Ambulance Type
   const [selectedType, setSelectedType] = useState('ALS');
@@ -287,6 +341,14 @@ export const PatientPortal: React.FC = () => {
         source: 'APP_SOS',
       };
 
+      // If user is offline or network fails, automatically fallback to native SMS dispatch!
+      if (!navigator.onLine) {
+        triggerOfflineSmsSos('TRAUMA', form.name || 'Emergency SOS Caller');
+        setSubmitting(false);
+        toast({ type: 'info', title: 'Zero-Internet Mode', message: 'SMS SOS opened in native messaging app!' });
+        return;
+      }
+
       const res = await api.createEmergency(payload);
 
       if (res.emergencyId) {
@@ -461,10 +523,31 @@ export const PatientPortal: React.FC = () => {
             >
               {submitting ? <Loader2 className="w-8 h-8 animate-spin" /> : 'SOS'}
             </button>
-            <p className="max-w-[13rem] text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium leading-normal">
-              Press <strong className="text-rose-600 dark:text-rose-400">SOS</strong> for instant dispatch to your location — no form needed.
-            </p>
+            <div className="space-y-1">
+              <p className="max-w-[13rem] text-xs sm:text-sm text-slate-500 dark:text-slate-400 font-medium leading-normal">
+                Press <strong className="text-rose-600 dark:text-rose-400">SOS</strong> for instant dispatch to your location — no form needed.
+              </p>
+              
+              {/* Rural Zero-Internet SMS Fallback Button */}
+              <button
+                type="button"
+                onClick={() => setShowOfflineModal(true)}
+                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold cursor-pointer transition"
+                title="Send SOS without internet using 2G GSM cellular network"
+              >
+                <SignalLow className="w-3.5 h-3.5" />
+                <span>Zero-Internet? Rural SMS SOS</span>
+              </button>
+            </div>
           </div>
+
+          {/* Network Status Pill */}
+          {isOffline && (
+            <div className="mt-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-rose-500/10 text-rose-500 border border-rose-500/30 text-xs font-medium animate-pulse">
+              <WifiOff className="w-4 h-4" />
+              <span>Offline detected. Standard internet disabled — Rural SMS SOS ready.</span>
+            </div>
+          )}
         </div>
 
         {/* Hero Ambulance Image */}
@@ -884,6 +967,107 @@ export const PatientPortal: React.FC = () => {
           </div>
         </div>
       )}
+      {/* =========================================================================
+          RURAL ZERO-INTERNET 1-TAP SMS SOS MODAL
+          ========================================================================= */}
+      {showOfflineModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-amber-500/40 p-5 space-y-4">
+            <div className="flex justify-between items-start border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center">
+                  <Radio className="w-5 h-5 animate-pulse" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-base text-slate-900 dark:text-white">Rural SMS SOS (Zero Internet)</h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Works on basic 2G network via native SMS</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowOfflineModal(false)}
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 rounded-xl space-y-1.5 text-xs text-amber-900 dark:text-amber-200">
+              <p className="font-semibold flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                No 4G/5G mobile data pack required.
+              </p>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                Pulls hardware satellite GPS coordinates and drafts a pre-formatted emergency dispatch text to <strong>Toll-Free 108 / ResQGrid Gateway</strong>.
+              </p>
+            </div>
+
+            {/* Emergency Type Selection */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Emergency Type</label>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                {[
+                  { id: 'MEDICAL', label: 'Medical Illness', desc: 'Heart / Breathing / Pain' },
+                  { id: 'ACCIDENT', label: 'Road Accident', desc: 'Crash / Severe Trauma' },
+                  { id: 'NEONATAL', label: 'Pregnancy / Baby', desc: 'Delivery / Newborn NICU' },
+                  { id: 'TRAUMA', label: 'Severe Injury', desc: 'Fracture / Burn' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setOfflineSmsType(item.id)}
+                    className={`p-2.5 rounded-xl border text-left cursor-pointer transition ${
+                      offlineSmsType === item.id
+                        ? 'border-amber-500 bg-amber-500/10 text-amber-600 dark:text-amber-300 font-bold'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-300'
+                    }`}
+                  >
+                    <div>{item.label}</div>
+                    <div className="text-[10px] text-slate-500 font-normal">{item.desc}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Caller Name Input */}
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Caller / Patient Name (Optional)</label>
+              <input
+                type="text"
+                placeholder="e.g. Ramesh Patil / Gram Panchayat"
+                value={offlineName}
+                onChange={(e) => setOfflineName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-white text-xs outline-none focus:border-amber-500"
+              />
+            </div>
+
+            {/* GPS Preview */}
+            <div className="p-2.5 bg-slate-100 dark:bg-slate-950 rounded-xl flex justify-between items-center text-[11px] font-mono text-slate-600 dark:text-slate-400">
+              <span className="flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                Satellite GPS:
+              </span>
+              <span className="font-bold text-slate-900 dark:text-slate-200">
+                {coords[0].toFixed(5)}, {coords[1].toFixed(5)}
+              </span>
+            </div>
+
+            {/* Big Action Button */}
+            <button
+              type="button"
+              onClick={() => {
+                triggerOfflineSmsSos(offlineSmsType, offlineName);
+                setShowOfflineModal(false);
+              }}
+              className="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm tracking-wide shadow-lg shadow-amber-500/30 flex items-center justify-center gap-2 cursor-pointer transition active:scale-[0.98]"
+            >
+              <MessageSquare className="w-4 h-4" />
+              <span>Send Offline SOS via Native SMS</span>
+            </button>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };

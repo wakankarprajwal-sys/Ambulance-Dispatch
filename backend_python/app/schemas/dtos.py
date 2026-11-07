@@ -89,3 +89,9 @@ class LocationConsentRequest(BaseModel):
 class AITriageRequest(BaseModel):
     description: str
     caller_info: Optional[str] = ""
+
+class InboundSMSWebhookRequest(BaseModel):
+    sender: str = Field(..., description="Sender mobile phone number")
+    message: str = Field(..., description="Raw SMS text payload (e.g. RESQ SOS MEDICAL LAT:18.4485 LNG:73.8189)")
+    timestamp: Optional[str] = None
+    gateway: Optional[str] = "FAST2SMS_WEBHOOK"

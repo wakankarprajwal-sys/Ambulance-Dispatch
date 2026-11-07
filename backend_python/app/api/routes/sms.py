@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import LocationRequest, EmergencyRequest, now_iso
-from app.schemas.dtos import LocationRequestCreate, LocationConsentRequest, HelplineSimulateRequest
+from app.schemas.dtos import LocationRequestCreate, LocationConsentRequest, HelplineSimulateRequest, InboundSMSWebhookRequest
 from app.services.sms_service import sms_service
 from app.services.routing_service import routing_graph
 from app.core.dependencies import require_staff
@@ -182,5 +182,113 @@ def submit_location_consent(
             "emergency_id": promoted_eid,
             "latitude": body.latitude,
             "longitude": body.longitude
+        }
+    }
+
+
+# ---------------------------------------------------------------------------
+# Zero-Internet Rural SMS SOS Inbound Webhook Gateway
+# ---------------------------------------------------------------------------
+
+@router.post("/inbound")
+async def handle_inbound_sms(
+    body: InboundSMSWebhookRequest,
+    db: Session = Depends(get_db)
+):
+    """
+    Inbound SMS Webhook: Receives native zero-internet SMS SOS messages from rural patients.
+    Extracts GPS coordinates, emergency classification, and caller info.
+    Auto-registers the emergency into ResQGrid CAD and dispatches the nearest ambulance.
+    """
+    import re
+    msg = body.message.strip()
+    sender = body.sender.strip()
+
+    # Defaults
+    lat = 18.5204
+    lng = 73.8567
+    etype = "MEDICAL"
+    severity = "HIGH"
+    patient_name = "Rural SMS Caller"
+
+    # 1. Parse LAT / LNG
+    lat_match = re.search(r'LAT[:=\s]*([0-9]+\.[0-9]+)', msg, re.IGNORECASE)
+    lng_match = re.search(r'LNG[:=\s]*([0-9]+\.[0-9]+)', msg, re.IGNORECASE)
+
+    if lat_match and lng_match:
+        try:
+            lat = float(lat_match.group(1))
+            lng = float(lng_match.group(1))
+        except ValueError:
+            pass
+    else:
+        # Fallback to comma separated numbers
+        coord_match = re.search(r'([0-9]{2}\.[0-9]{3,})[\s,]+([0-9]{2}\.[0-9]{3,})', msg)
+        if coord_match:
+            try:
+                lat = float(coord_match.group(1))
+                lng = float(coord_match.group(2))
+            except ValueError:
+                pass
+
+    # 2. Parse Emergency Type
+    upper_msg = msg.upper()
+    if any(k in upper_msg for k in ["BABY", "INFANT", "NEWBORN", "PREGNANT", "DELIVERY", "NEONATAL"]):
+        etype = "NEONATAL"
+        severity = "CRITICAL"
+    elif any(k in upper_msg for k in ["CARDIAC", "CHEST", "HEART", "STROKE", "BREATHING"]):
+        etype = "CARDIAC"
+        severity = "CRITICAL"
+    elif any(k in upper_msg for k in ["ACCIDENT", "CRASH", "TRAUMA", "FRACTURE", "BLEEDING"]):
+        etype = "ACCIDENT"
+        severity = "HIGH"
+    elif "TRAUMA" in upper_msg:
+        etype = "TRAUMA"
+        severity = "HIGH"
+
+    # 3. Parse optional Name
+    name_match = re.search(r'NAME[:=\s]*([A-Za-z\s]+)', msg, re.IGNORECASE)
+    if name_match:
+        patient_name = name_match.group(1).strip()
+
+    nearest_node = routing_graph.find_nearest_node(lat, lng)
+    eid = f"EMS-{int(time.time()) % 100000:05d}-{''.join(random.choices('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', k=6))}"
+
+    emergency = EmergencyRequest(
+        emergency_id=eid,
+        patient_name=patient_name,
+        contact_number=sender,
+        latitude=lat,
+        longitude=lng,
+        address=f"Rural SMS SOS via GSM Cell Tower (GPS: {lat:.4f}, {lng:.4f})",
+        location_from_gps=True,
+        nearest_node=nearest_node,
+        emergency_type=etype,
+        severity=severity,
+        additional_info=f"Raw SMS: {msg} [Gateway: {body.gateway}]",
+        status="AWAITING_DISPATCH",
+        source="SMS_OFFLINE",
+        created_at=now_iso()
+    )
+    db.add(emergency)
+    db.commit()
+    db.refresh(emergency)
+
+    # Automated outbound acknowledgment SMS back to the patient
+    ack_text = f"[ResQGrid 108] Rural SOS received ({eid}). Paramedics alerted for {etype} emergency. Stay calm, keep phone on."
+    await sms_service.send_sms(sender, ack_text)
+
+    return {
+        "success": True,
+        "message": f"Rural SMS SOS accepted & registered for {patient_name}",
+        "data": {
+            "emergency_id": eid,
+            "patient_name": patient_name,
+            "nearest_node": nearest_node,
+            "type": etype,
+            "severity": severity,
+            "lat": lat,
+            "lng": lng,
+            "ack_dispatched": True
         }
     }
