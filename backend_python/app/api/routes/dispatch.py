@@ -5,6 +5,7 @@ from app.database.session import get_db
 from app.models.entities import EmergencyRequest
 from app.schemas.dtos import AssignRequest
 from app.services.dispatch_service import dispatch_service
+from app.services.hospital_service import hospital_service
 from app.services.assignment_service import assignment_service
 from app.services.routing_service import routing_graph
 from app.core.dependencies import require_staff, get_current_user
@@ -24,14 +25,19 @@ def get_recommendation(
         raise HTTPException(status_code=404, detail="Emergency request not found")
 
     candidates = dispatch_service.recommend_ambulances(db, e)
+    hospital_candidates = hospital_service.recommend_hospitals(db, e)
+    top_hospital = hospital_candidates[0] if hospital_candidates else None
+
     return {
         "success": True,
-        "message": f"Found {len(candidates)} available ambulances",
+        "message": f"Found {len(candidates)} available ambulances and {len(hospital_candidates)} suitable hospitals",
         "data": {
             "emergency_id": e.emergency_id,
             "severity": e.severity,
             "target_node": e.nearest_node,
-            "candidates": candidates
+            "candidates": candidates,
+            "recommended_hospital": top_hospital,
+            "hospital_candidates": hospital_candidates
         }
     }
 
@@ -121,4 +127,38 @@ def suggest_staging(
         "success": True,
         "message": f"Suggested staging node: {suggestion['name']}",
         "data": suggestion
+    }
+
+
+@router.get("/recommend-hospital/{req_id}")
+def get_hospital_recommendation(
+    req_id: str,
+    user: dict = Depends(require_staff),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns multi-factor ranked hospitals for an emergency based on:
+    - Transport ETA from patient coordinates
+    - Live ICU & Emergency Ward bed availability
+    - Emergency classification and specialized trauma/cardiac/NICU equipment
+    """
+    e = db.query(EmergencyRequest).filter(
+        (EmergencyRequest.id == int(req_id)) if req_id.isdigit() else (EmergencyRequest.emergency_id == req_id)
+    ).first()
+    if not e:
+        raise HTTPException(status_code=404, detail="Emergency request not found")
+
+    hospital_candidates = hospital_service.recommend_hospitals(db, e)
+    top_hospital = hospital_candidates[0] if hospital_candidates else None
+
+    return {
+        "success": True,
+        "message": f"Evaluated {len(hospital_candidates)} emergency-capable hospitals",
+        "data": {
+            "emergency_id": e.emergency_id,
+            "emergency_type": e.emergency_type,
+            "severity": e.severity,
+            "recommended_hospital": top_hospital,
+            "hospitals": hospital_candidates
+        }
     }

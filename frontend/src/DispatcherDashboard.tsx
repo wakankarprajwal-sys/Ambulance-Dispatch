@@ -114,6 +114,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [activeTab, setActiveTab] = useState<'dispatch' | 'ambulances' | 'hospitals' | 'heatmap' | 'analytics'>('dispatch');
   const [mobileDispatchView, setMobileDispatchView] = useState<'queue' | 'map' | 'action'>('queue');
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('HSP-001');
+  const [recommendedHospital, setRecommendedHospital] = useState<any | null>(null);
+  const [hospitalCandidates, setHospitalCandidates] = useState<any[]>([]);
   const [searchFilter, setSearchFilter] = useState('');
   const [sortBy, setSortBy] = useState<'urgency' | 'waiting' | 'recent'>('urgency');
 
@@ -328,6 +330,13 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         }
 
         setRecommendation(rec);
+        if (rec.recommended_hospital) {
+          setRecommendedHospital(rec.recommended_hospital);
+          setSelectedHospitalId(rec.recommended_hospital.hospital_id);
+        }
+        if (rec.hospital_candidates) {
+          setHospitalCandidates(rec.hospital_candidates);
+        }
 
         // Calculate and render full road route geometry for the recommended fastest unit
         if (rec?.found && rec?.ambulanceId) {
@@ -1815,22 +1824,80 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                       </div>
                     )}
 
-                    {/* Receiving Hospital Selection */}
-                    <div className="pt-2 border-t border-resq-750 flex flex-col gap-1 text-xs font-mono">
+                    {/* Receiving Hospital Selection & Multi-Factor Recommendation */}
+                    <div className="pt-2 border-t border-resq-750 flex flex-col gap-1.5 text-xs font-mono">
                       <div className="flex justify-between items-center">
-                        <span className="font-bold text-white text-[11px] uppercase">DESTINATION TRAUMA CENTER:</span>
-                        <span className="text-[9px] text-resq-400">BED TELEMETRY</span>
+                        <span className="font-bold text-white text-[11px] uppercase flex items-center gap-1.5">
+                          <Building2 className="w-3.5 h-3.5 text-ops-cyan" />
+                          DESTINATION HOSPITAL &amp; BED ALLOCATION:
+                        </span>
+                        <span className="text-[9px] text-ops-cyan font-mono font-bold">AI SMART MATCH</span>
                       </div>
+
+                      {/* AI Recommended Hospital Card */}
+                      {recommendedHospital && (
+                        <div className="p-2.5 rounded-lg bg-cyan-950/40 border border-cyan-500/50 space-y-1.5">
+                          <div className="flex justify-between items-start">
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="bg-cyan-500 text-slate-950 font-mono text-[9px] font-black px-1.5 py-0.2 rounded uppercase">
+                                  BEST MATCH
+                                </span>
+                                <span className="font-mono font-bold text-xs text-white">{recommendedHospital.name}</span>
+                              </div>
+                              <span className="text-[10px] text-cyan-300 font-mono block mt-0.5">
+                                Transport ETA: <strong>~{recommendedHospital.eta_minutes} min</strong> ({recommendedHospital.distance_km} km)
+                              </span>
+                            </div>
+                            <span className="text-right font-mono text-[10px] text-cyan-400 font-bold bg-cyan-900/60 px-2 py-0.5 border border-cyan-500/30 rounded">
+                              Score: {recommendedHospital.composite_score}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5 bg-resq-950/80 p-1.5 rounded text-[10px] font-mono border border-cyan-500/20">
+                            <div className="flex justify-between">
+                              <span className="text-resq-400">ICU Beds:</span>
+                              <strong className={recommendedHospital.icu_available_beds > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                                {recommendedHospital.icu_available_beds} free
+                              </strong>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-resq-400">ER Beds:</span>
+                              <strong className={recommendedHospital.er_available_beds > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                                {recommendedHospital.er_available_beds} free
+                              </strong>
+                            </div>
+                          </div>
+
+                          <p className="text-[10px] text-resq-300 font-mono italic">
+                            Match Reason: {recommendedHospital.primary_reason}
+                          </p>
+                        </div>
+                      )}
+
+                      {/* Dropdown with all evaluated hospitals and bed counters */}
                       <select
                         value={selectedHospitalId}
-                        onChange={(e) => setSelectedHospitalId(e.target.value)}
-                        className="p-1.5 rounded border border-resq-700 bg-resq-950 font-mono text-xs text-white focus:outline-none"
+                        onChange={(e) => {
+                          setSelectedHospitalId(e.target.value);
+                          const match = hospitalCandidates.find((h) => h.hospital_id === e.target.value);
+                          if (match) setRecommendedHospital(match);
+                        }}
+                        className="p-2 rounded border border-resq-700 bg-resq-950 font-mono text-xs text-white focus:outline-none focus:border-cyan-500"
                       >
-                        {hospitals.map((hosp) => (
-                          <option key={hosp.hospital_id} value={hosp.hospital_id}>
-                            {hosp.name} [{hosp.node_id}] — {hosp.address}
-                          </option>
-                        ))}
+                        {hospitalCandidates.length > 0 ? (
+                          hospitalCandidates.map((hosp: any) => (
+                            <option key={hosp.hospital_id} value={hosp.hospital_id}>
+                              {hosp.is_recommended ? '⭐ [BEST] ' : ''}{hosp.name} — ETA ~{hosp.eta_minutes}m ({hosp.icu_available_beds} ICU, {hosp.er_available_beds} ER Beds)
+                            </option>
+                          ))
+                        ) : (
+                          hospitals.map((hosp) => (
+                            <option key={hosp.hospital_id} value={hosp.hospital_id}>
+                              {hosp.name} [{hosp.node_id}] — {hosp.address}
+                            </option>
+                          ))
+                        )}
                       </select>
                     </div>
 

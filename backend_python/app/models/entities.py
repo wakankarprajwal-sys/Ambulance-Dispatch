@@ -91,10 +91,20 @@ class HospitalFacility(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     hospital_id = Column(Integer, ForeignKey("hospitals.id"), nullable=False)
     facility_name = Column(String(50), nullable=False)
-    available_count = Column(Integer, default=0)
-    total_count = Column(Integer, default=0)
+    available_beds = Column(Integer, default=0)
+    total_beds = Column(Integer, default=0)
+    updated_at = Column(String(30), default=now_iso)
 
     hospital = relationship("Hospital", back_populates="facilities")
+
+    # Compatibility aliases
+    @property
+    def available_count(self) -> int:
+        return self.available_beds
+
+    @property
+    def total_count(self) -> int:
+        return self.total_beds
 
 # ── Emergency Request Model ───────────────────────────────────────────────────
 class EmergencyRequest(Base):
