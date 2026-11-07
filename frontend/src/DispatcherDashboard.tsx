@@ -100,6 +100,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   // Ambulance detail panel state (populated on map marker click)
   const [selectedAmbulanceDetails, setSelectedAmbulanceDetails] = useState<SimulatedAmbulanceState | null>(null);
+  const [stagingSuggestion, setStagingSuggestion] = useState<{node_id:string;name:string;lat:number;lng:number;probability:number}|null>(null);
+  const [stagingLoading, setStagingLoading] = useState(false);
 
   // Filters, Search & Sorting
   const [filter, setFilter] = useState<'pending' | 'active' | 'all' | 'cancelled'>('pending');
@@ -1983,7 +1985,54 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   </button>
                 )}
                 {selectedAmbulanceDetails.status === 'AVAILABLE' && !selectedEmergency && (
-                  <p className="text-center font-mono text-resq-500 text-[10px] py-1">Select an incident from queue first to commit this unit.</p>
+                  <div className="space-y-2">
+                    <p className="text-center font-mono text-resq-500 text-[10px] py-1">Select an incident from queue first to commit this unit.</p>
+                    {/* Suggested Staging Node */}
+                    <div className="ops-panel-subtle p-2.5 border-l-2 border-l-orange-500/60 space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="text-[9px] font-mono uppercase text-orange-400 tracking-wider font-bold">AI Staging Suggestion</span>
+                        <button
+                          onClick={async () => {
+                            const token = localStorage.getItem('resqgrid_token');
+                            if (!token || !selectedAmbulanceDetails.ambulance_id) return;
+                            setStagingLoading(true);
+                            setStagingSuggestion(null);
+                            try {
+                              const r = await fetch(`/api/dispatch/suggest-staging/${selectedAmbulanceDetails.ambulance_id}`, {
+                                headers: { Authorization: `Bearer ${token}` }
+                              });
+                              const j = await r.json();
+                              if (j.success && j.data) setStagingSuggestion(j.data);
+                            } catch {}
+                            setStagingLoading(false);
+                          }}
+                          className="text-[9px] font-mono px-2 py-0.5 bg-orange-950/60 hover:bg-orange-900 text-orange-300 border border-orange-500/40 cursor-pointer transition-colors"
+                          disabled={stagingLoading}
+                        >
+                          {stagingLoading ? 'Analyzing...' : 'Get Suggestion'}
+                        </button>
+                      </div>
+                      {stagingSuggestion ? (
+                        <div className="space-y-1 text-[11px]">
+                          <div className="flex justify-between">
+                            <span className="text-resq-500 font-mono text-[10px]">NODE</span>
+                            <span className="font-mono font-bold text-orange-200">{stagingSuggestion.node_id}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-resq-500 font-mono text-[10px]">LOCATION</span>
+                            <span className="text-right max-w-[160px] truncate text-resq-200 text-[10px]">{stagingSuggestion.name}</span>
+                          </div>
+                          <div className="flex justify-between">
+                            <span className="text-resq-500 font-mono text-[10px]">RISK SCORE</span>
+                            <span className="font-mono text-orange-300">{(stagingSuggestion.probability * 100).toFixed(0)}%</span>
+                          </div>
+                          <p className="text-[10px] text-resq-500 leading-relaxed pt-0.5">Reposition this unit manually toward the suggested node for optimal coverage.</p>
+                        </div>
+                      ) : (
+                        <p className="text-[10px] text-resq-500 font-mono">Click 'Get Suggestion' to analyze historical incident patterns.</p>
+                      )}
+                    </div>
+                  </div>
                 )}
               </div>
             ) : (

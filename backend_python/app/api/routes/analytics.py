@@ -1,9 +1,11 @@
-from fastapi import APIRouter, Depends
+from typing import Optional
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import Ambulance, Driver, EmergencyRequest, Hospital
 from app.schemas.dtos import AITriageRequest
 from app.core.dependencies import get_current_user
+from app.services import heatmap_service
 
 router = APIRouter(tags=["Analytics & AI Triage"])
 
@@ -116,4 +118,60 @@ def ai_triage_analysis(body: AITriageRequest):
             "first_aid_guidance": instructions,
             "confidence_score": 0.94
         }
+    }
+
+
+# ---------------------------------------------------------------------------
+# Predictive Heatmap Endpoints
+# ---------------------------------------------------------------------------
+
+@router.get("/heatmap")
+def get_heatmap(
+    hour: Optional[int] = Query(None, ge=0, le=23, description="Hour of day (0-23). Defaults to current UTC hour."),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns incident probability per node for the given hour.
+    Use this to render the heatmap overlay on the dispatcher map.
+    """
+    snapshot = heatmap_service.get_heatmap_snapshot(db, hour)
+    return {
+        "success": True,
+        "message": "Heatmap data retrieved",
+        "data": snapshot
+    }
+
+
+@router.get("/heatmap/full")
+def get_heatmap_full(
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns full 24-hour probability profile for every node.
+    Shape: {node_id: [p_hour0, ..., p_hour23]}
+    """
+    probs = heatmap_service.compute_node_hourly_probabilities(db)
+    return {
+        "success": True,
+        "message": "Full 24h heatmap retrieved",
+        "data": probs
+    }
+
+
+@router.get("/heatmap/node/{node_id}")
+def get_node_history(
+    node_id: str,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Returns raw hourly incident counts for a specific node - used by heatmap tooltips.
+    """
+    history = heatmap_service.get_node_incident_history(db, node_id)
+    return {
+        "success": True,
+        "message": f"Node history for {node_id}",
+        "data": history
     }

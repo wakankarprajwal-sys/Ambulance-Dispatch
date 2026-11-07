@@ -95,3 +95,30 @@ def get_dijkstra_route(
             "eta_minutes": round(res.total_travel_time, 1)
         }
     }
+
+
+# ---------------------------------------------------------------------------
+# Fleet Staging Suggestion
+# ---------------------------------------------------------------------------
+
+@router.get("/suggest-staging/{ambulance_id}")
+def suggest_staging(
+    ambulance_id: str,
+    hour: Optional[int] = Query(None, ge=0, le=23, description="Hour of day (0-23). Defaults to current UTC hour."),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    For an idle AVAILABLE ambulance, suggests the highest-probability unoccupied
+    node to stage at based on historical incident data.
+    Returns node_id, name, lat, lng, and probability score.
+    """
+    from app.services import heatmap_service as hs
+    suggestion = hs.suggest_staging(db, ambulance_id, hour)
+    if not suggestion:
+        return {"success": False, "message": "No staging suggestion available", "data": None}
+    return {
+        "success": True,
+        "message": f"Suggested staging node: {suggestion['name']}",
+        "data": suggestion
+    }

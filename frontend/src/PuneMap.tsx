@@ -1,4 +1,4 @@
-/**
+﻿/**
  * PuneMap.tsx — Google Maps Component for ResQGrid Emergency Dispatch System
  *
  * Renderer: Google Maps JavaScript API (AdvancedMarkerElement)
@@ -387,6 +387,12 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const trafficLayerRef = useRef<google.maps.TrafficLayer | null>(null);
   const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(true);
 
+  // Predictive Heatmap state
+  const [heatmapEnabled, setHeatmapEnabled] = useState(false);
+  const [heatmapHour, setHeatmapHour] = useState<number>(new Date().getHours());
+  const [heatmapData, setHeatmapData] = useState<Array<{ node_id: string; name: string; lat: number; lng: number; probability: number }>>([]);
+  const heatmapCirclesRef = useRef<google.maps.Circle[]>([]);
+
   // Misc refs
   const lastFitTriggerRef = useRef<any>(null);
 
@@ -460,8 +466,62 @@ export const PuneMap: React.FC<MapViewProps> = ({
     trafficLayerRef.current.setMap(realtimeTrafficEnabled && mapRef.current ? mapRef.current : null);
   }, [realtimeTrafficEnabled]);
 
+  // ---- Heatmap: fetch data from backend -------------------------------------
+  useEffect(() => {
+    if (!heatmapEnabled) return;
+    const token = localStorage.getItem('resqgrid_token');
+    if (!token) return;
+    fetch(`/api/analytics/heatmap?hour=${heatmapHour}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (json.success) setHeatmapData(json.data);
+      })
+      .catch(() => {/* silent on network error */});
+  }, [heatmapEnabled, heatmapHour]);
+
+  // ---- Heatmap: render/clear circles on map ---------------------------------
+  useEffect(() => {
+    // Clear existing circles
+    heatmapCirclesRef.current.forEach((c) => c.setMap(null));
+    heatmapCirclesRef.current = [];
+
+    if (!heatmapEnabled || !mapRef.current || heatmapData.length === 0) return;
+
+    heatmapData.forEach((entry) => {
+      if (entry.probability <= 0) return;
+      const opacity = Math.max(0.08, Math.min(0.72, entry.probability * 0.8));
+      // Color: green (low) → amber (medium) → red (high)
+      const r = Math.round(255 * Math.min(1, entry.probability * 2));
+      const g = Math.round(255 * Math.min(1, (1 - entry.probability) * 2));
+      const color = `rgb(${r},${g},40)`;
+      const radius = 400 + entry.probability * 1200;
+
+      const circle = new google.maps.Circle({
+        map: mapRef.current!,
+        center: { lat: entry.lat, lng: entry.lng },
+        radius,
+        fillColor: color,
+        fillOpacity: opacity,
+        strokeColor: color,
+        strokeOpacity: opacity * 0.6,
+        strokeWeight: 1,
+        clickable: false,
+        zIndex: 1,
+      });
+      heatmapCirclesRef.current.push(circle);
+    });
+
+    return () => {
+      heatmapCirclesRef.current.forEach((c) => c.setMap(null));
+      heatmapCirclesRef.current = [];
+    };
+  }, [heatmapEnabled, heatmapData]);
+
   // Dynamically update map style when theme changes
   useEffect(() => {
+
     if (!mapRef.current || hasMapId) return;
     mapRef.current.setOptions({
       styles: theme === 'dark' ? DARK_MAP_STYLE : LIGHT_MAP_STYLE,
@@ -894,6 +954,32 @@ export const PuneMap: React.FC<MapViewProps> = ({
             <span className={`w-2 h-2 rounded-full ${realtimeTrafficEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-resq-500'}`} />
             <span>{realtimeTrafficEnabled ? 'Live Traffic: ON' : 'Live Traffic: OFF'}</span>
           </button>
+
+          {/* Predictive Heatmap Toggle */}
+          <button
+            onClick={() => setHeatmapEnabled(!heatmapEnabled)}
+            className={`text-xs font-display tracking-widest uppercase px-3 py-1.5 border flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors ${
+              heatmapEnabled
+                ? 'bg-orange-950/90 text-orange-300 border-orange-500/60 hover:bg-orange-900'
+                : 'bg-resq-900/90 text-resq-400 border-resq-700 hover:bg-resq-800'
+            }`}
+            title="Toggle Predictive Incident Heatmap"
+          >
+            <span className={`w-2 h-2 rounded-full ${heatmapEnabled ? 'bg-orange-400 animate-pulse' : 'bg-resq-500'}`} />
+            <span>{heatmapEnabled ? 'Heatmap: ON' : 'Heatmap: OFF'}</span>
+          </button>
+          {heatmapEnabled && (
+            <div className="flex items-center gap-1.5 bg-resq-900/90 border border-orange-500/40 px-2 py-1 shadow-lg">
+              <span className="text-[9px] text-orange-300 font-display uppercase tracking-widest">Hour</span>
+              <input
+                type="range" min={0} max={23} value={heatmapHour}
+                onChange={(e) => setHeatmapHour(Number(e.target.value))}
+                className="w-20 accent-orange-400"
+                title={`Heatmap hour: ${heatmapHour}:00`}
+              />
+              <span className="text-[9px] text-orange-200 font-mono w-8">{String(heatmapHour).padStart(2,'0')}:00</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -913,6 +999,16 @@ export const PuneMap: React.FC<MapViewProps> = ({
             <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-emerald-500" /><span className="text-emerald-300 font-semibold text-[9px]">Newborn NICU</span></div>
             <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-cyan-400" /><span className="text-cyan-300 font-semibold text-[9px]">Selected Unit</span></div>
           </div>
+          {heatmapEnabled && (
+            <div className="pt-1 border-t border-resq-750 mt-1">
+              <div className="text-[9px] text-orange-300 font-display uppercase tracking-widest mb-1">Incident Risk ({String(heatmapHour).padStart(2,'0')}:00)</div>
+              <div className="flex items-center gap-2 text-[9px]">
+                <span className="flex items-center gap-1 text-green-400"><span className="w-2 h-2 bg-green-600 rounded-full" /> Low</span>
+                <span className="flex items-center gap-1 text-amber-400"><span className="w-2 h-2 bg-amber-500 rounded-full" /> Med</span>
+                <span className="flex items-center gap-1 text-red-400"><span className="w-2 h-2 bg-red-600 rounded-full" /> High</span>
+              </div>
+            </div>
+          )}
           <div className="flex items-center justify-between pt-0.5 text-[9px]">
             <span className="text-resq-400">Traffic:</span>
             <div className="flex items-center gap-2">
