@@ -29,9 +29,14 @@ import { useTheme } from './ThemeContext';
 const GM_API_KEY = (import.meta as any).env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 const GM_MAP_ID  = (import.meta as any).env?.VITE_GOOGLE_MAPS_MAP_ID  as string | undefined;
 
-// If user provided a real Map ID, use it (styles are set in Cloud Console).
+// If user provided a real Map ID (not DEMO / DEMO_MAP_ID), use it (styles are set in Cloud Console).
 // Otherwise fall back to inline styles — mutually exclusive with mapId.
-const hasMapId = !!(GM_MAP_ID && GM_MAP_ID.trim() !== '' && GM_MAP_ID !== 'DEMO');
+const hasMapId = !!(
+  GM_MAP_ID &&
+  GM_MAP_ID.trim() !== '' &&
+  GM_MAP_ID !== 'DEMO' &&
+  GM_MAP_ID !== 'DEMO_MAP_ID'
+);
 
 const hasValidKey = !!(GM_API_KEY && GM_API_KEY.trim() !== '' && GM_API_KEY !== 'YOUR_GOOGLE_MAPS_API_KEY');
 
@@ -43,11 +48,10 @@ function loadMapsAPI(): Promise<void> {
   if (mapsReadyPromise) return mapsReadyPromise;
   mapsReadyPromise = (async () => {
     if (!mapsInitialised) {
-      setOptions({ key: GM_API_KEY!, v: 'weekly', libraries: ['places', 'marker'] });
+      setOptions({ key: GM_API_KEY!, v: 'weekly', libraries: ['places'] });
       mapsInitialised = true;
     }
     await importLibrary('maps');
-    await importLibrary('marker');
     await importLibrary('places');
   })();
   return mapsReadyPromise;
@@ -194,12 +198,13 @@ function makeSelectedLocationSvg(): string {
   </svg>`;
 }
 
-/** Creates a div element with inline SVG for AdvancedMarkerElement content */
-function svgDiv(svgString: string): HTMLDivElement {
-  const div = document.createElement('div');
-  div.innerHTML = svgString;
-  div.style.cursor = 'pointer';
-  return div;
+/** Creates a Google Maps SVG icon that works without requiring a Cloud Map ID */
+function svgIcon(svgString: string, sizePx: number): google.maps.Icon {
+  return {
+    url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svgString)}`,
+    scaledSize: new google.maps.Size(sizePx, sizePx),
+    anchor: new google.maps.Point(sizePx / 2, sizePx / 2),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -382,11 +387,11 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const mapRef = useRef<google.maps.Map | null>(null);
   const infoWindowRef = useRef<google.maps.InfoWindow | null>(null);
 
-  // AdvancedMarkerElement registries
-  const ambMarkersRef  = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
-  const hospMarkersRef = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
-  const emgMarkersRef  = useRef<Map<string, google.maps.marker.AdvancedMarkerElement>>(new Map());
-  const selMarkerRef   = useRef<google.maps.marker.AdvancedMarkerElement | null>(null);
+  // Marker registries (classic google.maps.Marker works reliably with or without a Map ID)
+  const ambMarkersRef  = useRef<Map<string, google.maps.Marker>>(new Map());
+  const hospMarkersRef = useRef<Map<string, google.maps.Marker>>(new Map());
+  const emgMarkersRef  = useRef<Map<string, google.maps.Marker>>(new Map());
+  const selMarkerRef   = useRef<google.maps.Marker | null>(null);
 
   // Polyline refs
   const baseRouteRef    = useRef<google.maps.Polyline | null>(null);
@@ -591,7 +596,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
     const infoWindow = infoWindowRef.current!;
-    const { AdvancedMarkerElement } = google.maps.marker;
 
     const currentIds = new Set<string>();
 
@@ -605,27 +609,28 @@ export const PuneMap: React.FC<MapViewProps> = ({
       const size  = ambulanceSize(amb, isSelected);
       const pulse = amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE';
       const pos   = { lat: amb.current_lat, lng: amb.current_lng };
+      const dim   = size * 2 + 6;
+      const icon  = svgIcon(makeCircleSvg(color, size, pulse), dim);
 
       if (ambMarkersRef.current.has(id)) {
         // Update in-place
         const m = ambMarkersRef.current.get(id)!;
-        m.position = pos;
-        (m.content as HTMLElement).innerHTML = makeCircleSvg(color, size, pulse);
-        m.zIndex = isSelected ? 1000 : amb.status === 'TRANSPORTING' ? 500 : 100;
+        m.setPosition(pos);
+        m.setIcon(icon);
+        m.setZIndex(isSelected ? 1000 : amb.status === 'TRANSPORTING' ? 500 : 100);
       } else {
         // Create new marker
-        const content = svgDiv(makeCircleSvg(color, size, pulse));
-        const m = new AdvancedMarkerElement({
+        const m = new google.maps.Marker({
           position: pos,
           map,
-          content,
+          icon,
           title: id,
           zIndex: isSelected ? 1000 : amb.status === 'TRANSPORTING' ? 500 : 100,
         });
 
         m.addListener('click', () => {
           infoWindow.setContent(buildAmbulanceInfoHtml(amb, isSelected, theme === 'dark'));
-          infoWindow.open(map, m as any);
+          infoWindow.open(map, m);
           if (onAmbulanceSelect) onAmbulanceSelect(amb);
         });
 
@@ -636,7 +641,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
     // Remove stale markers
     for (const [id, m] of ambMarkersRef.current) {
       if (!currentIds.has(id)) {
-        m.map = null;
+        m.setMap(null);
         ambMarkersRef.current.delete(id);
       }
     }
@@ -650,7 +655,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       google.maps.event.clearListeners(m, 'click');
       m.addListener('click', () => {
         infoWindow.setContent(buildAmbulanceInfoHtml(amb, isSelected, theme === 'dark'));
-        infoWindow.open(map, m as any);
+        infoWindow.open(map, m);
         if (onAmbulanceSelect) onAmbulanceSelect(amb);
       });
     }
@@ -661,7 +666,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
     const infoWindow = infoWindowRef.current!;
-    const { AdvancedMarkerElement } = google.maps.marker;
 
     const currentIds = new Set<string>();
 
@@ -672,11 +676,10 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
       if (!Number.isFinite(hosp.latitude) || !Number.isFinite(hosp.longitude)) continue;
 
-      const content = svgDiv(makeHospitalSvg());
-      const m = new AdvancedMarkerElement({
+      const m = new google.maps.Marker({
         position: { lat: hosp.latitude, lng: hosp.longitude },
         map,
-        content,
+        icon: svgIcon(makeHospitalSvg(), 22),
         title: hosp.name,
         zIndex: 200,
       });
@@ -684,7 +687,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       m.addListener('click', () => {
         const bedSummary = getHospitalBedSummary(hosp);
         infoWindow.setContent(buildHospitalInfoHtml(hosp, bedSummary, theme === 'dark'));
-        infoWindow.open(map, m as any);
+        infoWindow.open(map, m);
         if (onHospitalSelect) onHospitalSelect(hosp);
       });
 
@@ -693,7 +696,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
     for (const [id, m] of hospMarkersRef.current) {
       if (!currentIds.has(id)) {
-        m.map = null;
+        m.setMap(null);
         hospMarkersRef.current.delete(id);
       }
     }
@@ -704,7 +707,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
     const infoWindow = infoWindowRef.current!;
-    const { AdvancedMarkerElement } = google.maps.marker;
 
     const currentIds = new Set<string>();
 
@@ -714,22 +716,21 @@ export const PuneMap: React.FC<MapViewProps> = ({
       currentIds.add(id);
 
       if (emgMarkersRef.current.has(id)) {
-        emgMarkersRef.current.get(id)!.position = { lat: emg.latitude, lng: emg.longitude };
+        emgMarkersRef.current.get(id)!.setPosition({ lat: emg.latitude, lng: emg.longitude });
         continue;
       }
 
-      const content = svgDiv(makeEmergencySvg());
-      const m = new AdvancedMarkerElement({
+      const m = new google.maps.Marker({
         position: { lat: emg.latitude, lng: emg.longitude },
         map,
-        content,
+        icon: svgIcon(makeEmergencySvg(), 24),
         title: id,
         zIndex: 800,
       });
 
       m.addListener('click', () => {
         infoWindow.setContent(buildEmergencyInfoHtml(emg, theme === 'dark'));
-        infoWindow.open(map, m as any);
+        infoWindow.open(map, m);
       });
 
       emgMarkersRef.current.set(id, m);
@@ -737,7 +738,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
     for (const [id, m] of emgMarkersRef.current) {
       if (!currentIds.has(id)) {
-        m.map = null;
+        m.setMap(null);
         emgMarkersRef.current.delete(id);
       }
     }
@@ -748,11 +749,10 @@ export const PuneMap: React.FC<MapViewProps> = ({
     if (!mapReady || !mapRef.current) return;
     const map = mapRef.current;
     const infoWindow = infoWindowRef.current!;
-    const { AdvancedMarkerElement } = google.maps.marker;
 
     if (!selectedLocation) {
       if (selMarkerRef.current) {
-        selMarkerRef.current.map = null;
+        selMarkerRef.current.setMap(null);
         selMarkerRef.current = null;
       }
       return;
@@ -761,16 +761,15 @@ export const PuneMap: React.FC<MapViewProps> = ({
     const pos = { lat: selectedLocation[0], lng: selectedLocation[1] };
 
     if (selMarkerRef.current) {
-      selMarkerRef.current.position = pos;
+      selMarkerRef.current.setPosition(pos);
     } else {
-      const content = svgDiv(makeSelectedLocationSvg());
-      const m = new AdvancedMarkerElement({
+      const m = new google.maps.Marker({
         position: pos,
         map,
-        content,
+        icon: svgIcon(makeSelectedLocationSvg(), 26),
         title: 'Patient Pickup',
         zIndex: 900,
-        gmpDraggable: isDraggableMarker,
+        draggable: isDraggableMarker,
       });
 
       m.addListener('click', () => {
@@ -782,17 +781,19 @@ export const PuneMap: React.FC<MapViewProps> = ({
           <div style="font-weight:700;margin-top:4px;color:#10b981">✓ Verified Dispatch Location</div>
         </div>`;
         infoWindow.setContent(html);
-        infoWindow.open(map, m as any);
+        infoWindow.open(map, m);
       });
 
       if (isDraggableMarker) {
         m.addListener('dragend', async () => {
-          const pos = m.position as google.maps.LatLngLiteral;
-          if (!pos || !onLocationSelect) return;
-          onLocationSelect(pos.lat, pos.lng);
+          const newPos = m.getPosition();
+          if (!newPos || !onLocationSelect) return;
+          const lat = newPos.lat();
+          const lng = newPos.lng();
+          onLocationSelect(lat, lng);
           try {
-            const geo = await reverseGeocodePune(pos.lat, pos.lng);
-            onLocationSelect(pos.lat, pos.lng, geo.address);
+            const geo = await reverseGeocodePune(lat, lng);
+            onLocationSelect(lat, lng, geo.address);
           } catch (_) {}
         });
       }
@@ -890,10 +891,10 @@ export const PuneMap: React.FC<MapViewProps> = ({
   // ---- Cleanup on unmount --------------------------------------------------
   useEffect(() => {
     return () => {
-      for (const m of ambMarkersRef.current.values())  m.map = null;
-      for (const m of hospMarkersRef.current.values()) m.map = null;
-      for (const m of emgMarkersRef.current.values())  m.map = null;
-      if (selMarkerRef.current) selMarkerRef.current.map = null;
+      for (const m of ambMarkersRef.current.values())  m.setMap(null);
+      for (const m of hospMarkersRef.current.values()) m.setMap(null);
+      for (const m of emgMarkersRef.current.values())  m.setMap(null);
+      if (selMarkerRef.current) selMarkerRef.current.setMap(null);
       baseRouteRef.current?.setMap(null);
       trafficLinesRef.current.forEach(l => l.setMap(null));
       ambMarkersRef.current.clear();
