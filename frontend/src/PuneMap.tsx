@@ -87,6 +87,7 @@ export interface MapViewProps {
   externalHeatmapEnabled?: boolean;
   externalHeatmapHour?: number;
   externalHeatmapData?: any[];
+  minimalUI?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +376,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
   externalHeatmapEnabled,
   externalHeatmapHour,
   externalHeatmapData,
+  minimalUI = false,
 }) => {
   const [mapReady, setMapReady] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -977,7 +979,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       )}
 
       {/* Engine badge */}
-      {mapReady && (
+      {mapReady && !minimalUI && (
         <div className="absolute top-2 right-2 z-[1000] pointer-events-none">
           <div className="bg-resq-900/95 px-2.5 py-1 border border-resq-650 text-[10px] flex items-center gap-1.5 font-display tracking-widest uppercase">
             <span className="w-2 h-2 bg-ops-cyan" />
@@ -987,7 +989,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       )}
 
       {/* Fit Route & Real-Time Traffic Toggle */}
-      {mapReady && (
+      {mapReady && !minimalUI && (
         <div className="absolute top-10 right-2 z-[1000] flex flex-col gap-1.5 items-end">
           {roadGeometry.length > 1 && (
             <button
@@ -1042,7 +1044,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       )}
 
       {/* Fleet & Traffic Legend */}
-      {mapReady && (
+      {mapReady && !minimalUI && (
         <div className="absolute bottom-2 left-2 bg-resq-900/95 p-2.5 border border-resq-650 text-[10px] z-[1000] space-y-1.5 max-w-xs">
           <div className="font-display tracking-widest uppercase font-semibold text-resq-200 flex items-center justify-between">
             <div className="flex items-center gap-1.5">

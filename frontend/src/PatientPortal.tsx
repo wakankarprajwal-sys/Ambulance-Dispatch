@@ -751,11 +751,12 @@ export const PatientPortal: React.FC = () => {
               </div>
 
               {/* PERMANENT EMBEDDED INTERACTIVE MAP */}
-              <div className="w-full h-[260px] sm:h-[300px] rounded-xl overflow-hidden border border-white/15 relative shadow-inner">
+              <div className="w-full h-[360px] sm:h-[440px] rounded-xl overflow-hidden border border-white/15 relative shadow-inner">
                 <PuneMap
                   selectedLocation={coords}
                   height="100%"
                   isDraggableMarker={!booking}
+                  minimalUI={true}
                   onLocationSelect={(lat, lng, resolvedAddr) => {
                     if (booking) return;
                     setCoords([lat, lng]);
@@ -916,6 +917,7 @@ export const PatientPortal: React.FC = () => {
               <PuneMap
                 selectedLocation={coords}
                 height="100%"
+                minimalUI={true}
                 ambulances={
                   trackingData?.amb_lat && trackingData?.amb_lng
                     ? [
