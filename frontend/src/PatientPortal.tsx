@@ -481,7 +481,7 @@ export const PatientPortal: React.FC = () => {
               <Siren className="h-5 w-5 animate-pulse" />
             </div>
             <span>
-              Rapid<span className="text-[#E53935]">Aid</span>
+              संजीवनी <span className="text-xs font-bold tracking-widest text-[#E53935] ml-1">SANJIVANI</span>
             </span>
           </div>
 
@@ -561,7 +561,7 @@ export const PatientPortal: React.FC = () => {
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent flex items-end p-5">
             <span className="text-white text-xs font-semibold backdrop-blur-md bg-black/40 px-3 py-1.5 rounded-lg border border-white/20">
-              🚨 RapidAid Emergency Response Fleet · 24/7 Pune Grid
+              🚨 संजीवनी (SANJIVANI) · 24/7 Pune Ambulance Grid
             </span>
           </div>
         </div>
@@ -891,7 +891,7 @@ export const PatientPortal: React.FC = () => {
       {/* ── FOOTER ───────────────────────────────────────────────────────────── */}
       <footer className="border-t border-slate-200 dark:border-slate-800 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
         <p>In a life-threatening emergency, always call <strong>108</strong> or <strong>112</strong> directly.</p>
-        <p className="mt-1 text-[11px] text-slate-400">RapidAid Emergency Response · Pune Prototype</p>
+        <p className="mt-1 text-[11px] text-slate-400">संजीवनी (SANJIVANI) · Pune Emergency Dispatch</p>
       </footer>
 
       {/* ── MAP MODAL ────────────────────────────────────────────────────────── */}
@@ -1000,7 +1000,7 @@ export const PatientPortal: React.FC = () => {
                 No 4G/5G mobile data pack required.
               </p>
               <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                Pulls hardware satellite GPS coordinates and drafts a pre-formatted emergency dispatch text to <strong>Toll-Free 108 / ResQGrid Gateway</strong>.
+                Pulls hardware satellite GPS coordinates and drafts a pre-formatted emergency dispatch text to <strong>Toll-Free 108 / संजीवनी (SANJIVANI) Gateway</strong>.
               </p>
             </div>
 

@@ -827,11 +827,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             <div>
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="font-display font-semibold text-[15px] uppercase tracking-[0.16em] text-white">
-                  CAD PUNE CONTROL
+                  संजीवनी · SANJIVANI
                 </h1>
-                <span className="text-[10px] font-display tracking-widest px-1.5 py-0.5 bg-resq-800 border border-resq-700 text-resq-300">
-                  SECTOR 01
-                </span>
                 {unassignedCount > 0 ? (
                   <span className="text-[10px] font-display tracking-widest font-semibold px-1.5 py-0.5 bg-ops-red-muted border border-ops-red-border text-red-400">
                     {unassignedCount} UNASSIGNED
@@ -841,11 +838,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                     QUEUE CLEAR
                   </span>
                 )}
-              </div>
-              <div className="text-[10px] text-resq-400 font-mono flex items-center gap-2">
-                <span>GRAPH: OSRM-STREET</span>
-                <span>·</span>
-                <span>DISPATCH: C++ PRIORITY_QUEUE</span>
               </div>
             </div>
           </div>

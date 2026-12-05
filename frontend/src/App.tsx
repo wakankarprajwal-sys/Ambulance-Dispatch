@@ -153,36 +153,11 @@ export const App: React.FC = () => {
             <div>
               <div className="flex items-baseline gap-2">
                 <span className="font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">
-                  {activeRoute === 'dispatcher' ? (
-                    <>ResQ<span className="text-[#E53935]">Grid</span> CAD Console</>
-                  ) : activeRoute === 'driver' ? (
-                    <>ResQ<span className="text-teal-400">Grid</span> Crew MDT</>
-                  ) : (
-                    <>ResQ<span className="text-[#E53935]">Grid</span> Ambulance</>
-                  )}
+                  संजीवनी{' '}
+                  <span className={activeRoute === 'driver' ? 'text-teal-400' : 'text-[#E53935]'}>
+                    SANJIVANI
+                  </span>
                 </span>
-                <span className={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-bold border ${
-                  activeRoute === 'dispatcher'
-                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700'
-                    : activeRoute === 'driver'
-                    ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-300 border-teal-200 dark:border-teal-800'
-                    : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                }`}>
-                  {activeRoute === 'dispatcher'
-                    ? 'Command & Dispatch'
-                    : activeRoute === 'driver'
-                    ? 'Unit Terminal'
-                    : 'Instant SOS 24/7'}
-                </span>
-              </div>
-              <div className="hidden sm:flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400 font-mono">
-                {activeRoute === 'dispatcher' ? (
-                  <span>CENTRAL DISPATCH AUTHORITY · AUTHORIZED CAD ACCESS</span>
-                ) : activeRoute === 'driver' ? (
-                  <span>AMBULANCE ONBOARD TELEMETRY · CREW ACCESS ONLY</span>
-                ) : (
-                  <span>EMERGENCY CITIZEN RESPONSE · NO LOGIN REQUIRED</span>
-                )}
               </div>
             </div>
           </div>
@@ -224,7 +199,7 @@ export const App: React.FC = () => {
           ) : (
             <AuthScreen
               accent="red"
-              kicker="Authorized CAD session"
+              kicker="Dispatcher"
               title="Dispatcher Sign-in"
               subtitle="Fleet assignment, Dijkstra router queue, and live map command."
               error={loginError}
