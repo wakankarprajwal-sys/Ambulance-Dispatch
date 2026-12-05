@@ -93,6 +93,7 @@ async def dismiss_incoming_call(call_id: str, request: Request, user: dict = Dep
 
 @router.get("/helpline/config")
 def get_helpline_config():
+    dlt_info = sms_service.get_dlt_status()
     return {
         "success": True,
         "message": "Helpline active",
@@ -100,9 +101,20 @@ def get_helpline_config():
             "emergency_number": "112",
             "toll_free": "108",
             "region": "Pune Metropolitan Area",
-            "service": "ResQGrid Central Dispatch",
-            "sms_active": sms_service.provider != "MOCK"
+            "service": "Sanjivani Emergency Dispatch",
+            "sms_active": sms_service.enabled and sms_service.provider != "MOCK" and bool(sms_service.api_key),
+            **dlt_info,
         }
+    }
+
+
+@router.get("/sms/status")
+def get_sms_status(user: dict = Depends(require_staff)):
+    """Returns safe SMS & DLT configuration status (never exposes API keys)."""
+    return {
+        "success": True,
+        "message": "SMS configuration status",
+        "data": sms_service.get_dlt_status(),
     }
 
 @router.post("/helpline/simulate-call")
@@ -147,9 +159,17 @@ async def create_location_request(
     db.commit()
 
     share_url = f"https://ambulance-dispatch-pi.vercel.app/location-share?token={token}"
-    sms_body = f"[ResQGrid Emergency] Immediate assistance: Please tap to transmit your precise GPS coordinates to the dispatch center: {share_url}"
-    
-    sms_result = await sms_service.send_sms(phone, sms_body)
+    # Keep under 160 characters to fit in 1 SMS segment
+    sms_body = f"Sanjivani 108: Share GPS location here: {share_url} (Valid 15m)"
+
+    sms_result = await sms_service.send_sms(
+        phone=phone,
+        message=sms_body,
+        event_type="LOCATION_REQUEST",
+        emergency_id=req_uuid,
+        variables_values=share_url,
+        db=db,
+    )
 
     return {
         "success": True,

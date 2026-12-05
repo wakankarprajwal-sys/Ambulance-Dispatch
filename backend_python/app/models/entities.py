@@ -203,3 +203,18 @@ class LocationRequest(Base):
     responded_at = Column(String(30), nullable=True)
     created_at = Column(String(30), default=now_iso)
     created_by = Column(String(50), default="DISPATCHER")
+
+
+# ── SMS Notification Log Model (Deduplication & Safe Audit) ──────────────────
+class SmsNotification(Base):
+    __tablename__ = "sms_notifications"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    emergency_id = Column(String(36), nullable=False, index=True)
+    event_type = Column(String(30), nullable=False, index=True)  # BOOKED | ASSIGNED | DISPATCHED | ARRIVED | LOCATION_REQUEST
+    phone_masked = Column(String(20), nullable=False)
+    provider = Column(String(20), default="FAST2SMS")
+    route = Column(String(16), default="dlt")
+    status = Column(String(30), nullable=False)  # SENT | SENT_MOCK | FAILED | SKIPPED_DLT_UNCONFIGURED | DISABLED | INVALID_PHONE
+    gateway_message = Column(String(255), default="")
+    created_at = Column(String(30), default=now_iso)

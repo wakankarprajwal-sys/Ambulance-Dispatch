@@ -2,12 +2,13 @@ import time
 import random
 import string
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import EmergencyRequest, Assignment, Ambulance, Driver, TripStatusHistory, now_iso
 from app.schemas.dtos import CreateEmergencyRequest, UpdateEmergencyStatusRequest, CancelEmergencyRequest
 from app.services.routing_service import routing_graph
+from app.services.sms_service import sms_service
 from app.core.dependencies import require_staff, optional_user, get_current_user
 
 router = APIRouter(prefix="/emergencies", tags=["Emergencies"])
@@ -20,7 +21,11 @@ def generate_emergency_id() -> str:
     return f"EMS-{ts:05d}-{rand_part}"
 
 @router.post("")
-def create_emergency(body: CreateEmergencyRequest, db: Session = Depends(get_db)):
+def create_emergency(
+    body: CreateEmergencyRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     # Validate geographic service area
     if not (PUNE_BOUNDS["lat_min"] <= body.latitude <= PUNE_BOUNDS["lat_max"]):
         raise HTTPException(status_code=400, detail="Latitude outside Pune emergency service area")
@@ -64,6 +69,15 @@ def create_emergency(body: CreateEmergencyRequest, db: Session = Depends(get_db)
     )
     db.add(history)
     db.commit()
+
+    # Non-blocking automatic SMS notification for booking confirmation
+    if emergency.contact_number:
+        background_tasks.add_task(
+            sms_service.notify_emergency_event,
+            emergency.emergency_id,
+            emergency.contact_number,
+            "BOOKED",
+        )
 
     return {
         "success": True,
@@ -163,6 +177,7 @@ def get_emergency(
 def update_emergency_status(
     req_id: str,
     body: UpdateEmergencyStatusRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -172,6 +187,7 @@ def update_emergency_status(
     if not e:
         raise HTTPException(status_code=404, detail="Emergency not found")
 
+    old_status = e.status
     e.status = body.status
     if body.status == "COMPLETED":
         e.completed_at = now_iso()
@@ -195,6 +211,23 @@ def update_emergency_status(
     db.add(history)
     db.commit()
     db.refresh(e)
+
+    # Trigger SMS only on meaningful status transitions (EN_ROUTE -> DISPATCHED, AT_SCENE -> ARRIVED)
+    if old_status != body.status and e.contact_number:
+        amb_code = ""
+        if e.assigned_ambulance_id:
+            amb_obj = db.query(Ambulance).filter(Ambulance.id == e.assigned_ambulance_id).first()
+            if amb_obj:
+                amb_code = amb_obj.ambulance_id
+        if body.status == "EN_ROUTE":
+            background_tasks.add_task(
+                sms_service.notify_emergency_event, e.emergency_id, e.contact_number, "DISPATCHED", amb_code
+            )
+        elif body.status == "AT_SCENE":
+            background_tasks.add_task(
+                sms_service.notify_emergency_event, e.emergency_id, e.contact_number, "ARRIVED", amb_code
+            )
+
     return {"success": True, "message": f"Status updated to {body.status}", "data": {"id": e.id, "status": e.status}}
 
 @router.post("/{req_id}/cancel")

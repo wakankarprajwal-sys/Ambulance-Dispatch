@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import EmergencyRequest
@@ -8,6 +8,7 @@ from app.services.dispatch_service import dispatch_service
 from app.services.hospital_service import hospital_service
 from app.services.assignment_service import assignment_service
 from app.services.routing_service import routing_graph
+from app.services.sms_service import sms_service
 from app.core.dependencies import require_staff, get_current_user
 
 router = APIRouter(prefix="/dispatch", tags=["Dispatch & Routing"])
@@ -44,6 +45,7 @@ def get_recommendation(
 @router.post("/assign")
 def assign_ambulance(
     body: AssignRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
@@ -57,11 +59,21 @@ def assign_ambulance(
         distance_km=body.distance_km or 0.0,
         assigned_by=user.get("username", "DISPATCHER")
     )
+    emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == body.request_id).first()
+    if emergency and emergency.contact_number:
+        background_tasks.add_task(
+            sms_service.notify_emergency_event,
+            emergency.emergency_id,
+            emergency.contact_number,
+            "ASSIGNED",
+            result.get("ambulance_code", ""),
+        )
     return result
 
 @router.post("/reassign")
 def reassign_ambulance(
     body: AssignRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
@@ -75,6 +87,15 @@ def reassign_ambulance(
         distance_km=body.distance_km or 0.0,
         assigned_by=user.get("username", "DISPATCHER")
     )
+    emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == body.request_id).first()
+    if emergency and emergency.contact_number:
+        background_tasks.add_task(
+            sms_service.notify_emergency_event,
+            emergency.emergency_id,
+            emergency.contact_number,
+            "ASSIGNED",
+            result.get("ambulance_code", ""),
+        )
     return result
 
 @router.get("/route")
