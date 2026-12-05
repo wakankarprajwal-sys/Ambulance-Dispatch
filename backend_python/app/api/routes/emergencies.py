@@ -34,20 +34,22 @@ def create_emergency(
 
     eid = generate_emergency_id()
     nearest = routing_graph.find_nearest_node(body.latitude, body.longitude)
-    caller = body.patient_name or body.caller_name or "Unknown Patient"
-    addr = body.address or body.location_description or ""
-    info = body.additional_info or body.notes or ""
+    caller = body.patient_name or body.patientName or body.caller_name or "Unknown Patient"
+    phone = body.contact_number or body.contactNumber or ""
+    addr = body.address or body.location_description or body.locationDescription or ""
+    info = body.additional_info or body.additionalInfo or body.notes or ""
+    emg_type = body.emergency_type or body.emergencyType or "MEDICAL"
 
     emergency = EmergencyRequest(
         emergency_id=eid,
         patient_name=caller,
-        contact_number=body.contact_number or "",
+        contact_number=phone,
         latitude=body.latitude,
         longitude=body.longitude,
         address=addr,
         location_from_gps=True,
         nearest_node=nearest,
-        emergency_type=body.emergency_type or "MEDICAL",
+        emergency_type=emg_type,
         severity=body.severity or "MEDIUM",
         additional_info=info,
         status="AWAITING_DISPATCH",
@@ -85,6 +87,7 @@ def create_emergency(
         "data": {
             "id": emergency.id,
             "emergency_id": emergency.emergency_id,
+            "emergencyId": emergency.emergency_id,
             "patient_name": emergency.patient_name,
             "status": emergency.status,
             "nearest_node": emergency.nearest_node,

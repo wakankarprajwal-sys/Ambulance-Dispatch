@@ -20,15 +20,20 @@ class DriverLoginRequest(BaseModel):
 class CreateEmergencyRequest(BaseModel):
     caller_name: Optional[str] = "Unknown Caller"
     patient_name: Optional[str] = None
+    patientName: Optional[str] = None
     contact_number: Optional[str] = ""
+    contactNumber: Optional[str] = ""
     location_description: Optional[str] = ""
+    locationDescription: Optional[str] = ""
     address: Optional[str] = None
     latitude: float
     longitude: float
     severity: Optional[str] = "MEDIUM"
     emergency_type: Optional[str] = "MEDICAL"
+    emergencyType: Optional[str] = None
     notes: Optional[str] = ""
     additional_info: Optional[str] = None
+    additionalInfo: Optional[str] = None
 
 class UpdateEmergencyStatusRequest(BaseModel):
     status: str

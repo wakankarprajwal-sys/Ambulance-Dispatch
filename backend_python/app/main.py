@@ -27,7 +27,11 @@ async def lifespan(app: FastAPI):
         from seeder import seed_database
         db_path = settings.DATABASE_URL.replace("sqlite:///", "")
         if "sqlite" in settings.DATABASE_URL:
-            seed_database(Database(db_path))
+            d = Database(db_path)
+            seed_database(d)
+            # Repair any NULL status rows left by SQLAlchemy-created schema defaults
+            d.execute("UPDATE ambulances SET status='AVAILABLE' WHERE status IS NULL OR status='';")
+            d.execute("UPDATE drivers SET status='AVAILABLE' WHERE status IS NULL OR status='';")
     except Exception as e:
         print(f"[ResQGrid] Auto-seed check skipped: {e}")
     print(f"[ResQGrid] FastAPI enterprise engine initialized. Connected to: {settings.DATABASE_URL}")

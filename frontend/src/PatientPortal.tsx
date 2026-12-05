@@ -352,16 +352,17 @@ export const PatientPortal: React.FC<{
       }
 
       const res = await api.createEmergency(payload);
+      const eid = res?.emergencyId || res?.emergency_id;
 
-      if (res.emergencyId) {
-        const newBooking = { id: res.emergencyId, eta: 7, stage: 0 };
+      if (eid) {
+        const newBooking = { id: eid, eta: 7, stage: 0 };
         setBooking(newBooking);
-        notifyDispatcherWebhook({ ...payload, emergencyId: res.emergencyId });
+        notifyDispatcherWebhook({ ...payload, emergencyId: eid });
 
         toast({
           type: 'success',
           title: '🚨 Ambulance Dispatched!',
-          message: `SOS Emergency #${res.emergencyId} transmitted to CAD dispatch.`,
+          message: `SOS Emergency #${eid} transmitted to CAD dispatch.`,
         });
 
         // Smooth scroll to status card
@@ -420,16 +421,17 @@ export const PatientPortal: React.FC<{
       };
 
       const res = await api.createEmergency(payload);
+      const eid = res?.emergencyId || res?.emergency_id;
 
-      if (res.emergencyId) {
-        setBooking({ id: res.emergencyId, eta: 8, stage: 0 });
+      if (eid) {
+        setBooking({ id: eid, eta: 8, stage: 0 });
         playEmergencyAlertSound();
-        notifyDispatcherWebhook({ ...payload, emergencyId: res.emergencyId });
+        notifyDispatcherWebhook({ ...payload, emergencyId: eid });
 
         toast({
           type: 'success',
           title: 'Ambulance Dispatched!',
-          message: `Emergency #${res.emergencyId} confirmed. Paramedics alerted.`,
+          message: `Emergency #${eid} confirmed. Paramedics alerted.`,
         });
 
         // Smooth scroll to status card
