@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -18,8 +19,17 @@ from app.api.routes.analytics import router as analytics_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure tables exist
+    # Ensure data dir and tables exist
+    os.makedirs(os.path.join(os.path.dirname(__file__), "../../data"), exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    try:
+        from database import Database
+        from seeder import seed_database
+        db_path = settings.DATABASE_URL.replace("sqlite:///", "")
+        if "sqlite" in settings.DATABASE_URL:
+            seed_database(Database(db_path))
+    except Exception as e:
+        print(f"[ResQGrid] Auto-seed check skipped: {e}")
     print(f"[ResQGrid] FastAPI enterprise engine initialized. Connected to: {settings.DATABASE_URL}")
     yield
     print("[ResQGrid] Server shutting down.")
