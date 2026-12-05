@@ -233,6 +233,28 @@ export const api = {
       headers: { Authorization: `Bearer ${token}` },
     }),
 
+  triggerIncomingCall: (phone: string, callerName = 'Incoming Caller', source = 'PHONE_WEBHOOK') =>
+    safeFetch('/calls/incoming', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, callerName, source }),
+    }),
+
+  getRecentIncomingCalls: (token: string) =>
+    safeFetch('/calls/recent', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  dismissIncomingCall: (token: string, callId: string, status = 'DISMISSED') =>
+    safeFetch(`/calls/${callId}/dismiss`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ status }),
+    }),
+
   createHelplineRequest: (token: string, data: any) =>
     safeFetch('/helpline/create-request', {
       method: 'POST',

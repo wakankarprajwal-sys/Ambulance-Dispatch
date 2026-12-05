@@ -173,6 +173,9 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   // Helpline state
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
+  const [liveRingingCall, setLiveRingingCall] = useState<any | null>(null);
+  const [sendingRingSms, setSendingRingSms] = useState(false);
+  const seenCallIdsRef = useRef<Set<string>>(new Set());
   const [showCallForm, setShowCallForm] = useState(false);
   const [callPatientName, setCallPatientName] = useState('');
   const [callContact, setCallContact] = useState('');
@@ -220,6 +223,42 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       setHeatmapDemandData(computePuneHeatmapDemand(displayAmbulances, emergencies, heatmapHour));
     }
   }, [activeTab, heatmapHour, simFleet.length, emergencies.length]);
+
+  // Poll for live incoming ringing calls every 3 seconds
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    const pollCalls = async () => {
+      try {
+        const res = await api.getRecentIncomingCalls(token);
+        const list = Array.isArray(res) ? res : (res?.data || []);
+        if (!active) return;
+        if (list.length > 0) {
+          const latest = list[0];
+          setLiveRingingCall(latest);
+          if (latest.callId && !seenCallIdsRef.current.has(latest.callId)) {
+            seenCallIdsRef.current.add(latest.callId);
+            playEmergencyAlertSound();
+            toast({
+              type: 'info',
+              title: '📞 Incoming Call Ringing',
+              message: `Caller ${latest.normalizedPhone || latest.phone} is ringing — click Send Location SMS.`,
+            });
+          }
+        } else {
+          setLiveRingingCall(null);
+        }
+      } catch {
+        // Ignore transient network errors during background poll
+      }
+    };
+    pollCalls();
+    const timer = window.setInterval(pollCalls, 3000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [token]);
 
   const refreshData = async (silent = false) => {
     try {
@@ -704,6 +743,41 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     }
   };
 
+  const handleSendSmsToRingingCall = async (call: any) => {
+    if (!call || sendingRingSms) return;
+    setSendingRingSms(true);
+    try {
+      const targetPhone = call.normalizedPhone || call.phone;
+      const eid = selectedEmergency?.emergency_id || '';
+      const res = await api.sendLocationRequest(token, targetPhone, eid);
+      if (res.success) {
+        if (res.shareUrl) setLastCreatedShareUrl(res.shareUrl);
+        setLocPhoneInput(targetPhone);
+        await api.dismissIncomingCall(token, call.callId, 'SMS_SENT').catch(() => {});
+        setLiveRingingCall(null);
+        toast({
+          type: 'success',
+          title: 'SMS Sent to Caller',
+          message: `Location SMS dispatched to ${res.normalizedPhone || targetPhone}.`,
+        });
+        logActivity('ASSIGN', `1-click SMS sent to ringing caller ${res.normalizedPhone || targetPhone}`);
+        await refreshData(true);
+      } else {
+        toast({ type: 'error', title: 'SMS Failed', message: res.error || 'Could not send SMS.' });
+      }
+    } catch (err: any) {
+      toast({ type: 'error', title: 'SMS Failed', message: err?.message || 'Server error sending SMS.' });
+    } finally {
+      setSendingRingSms(false);
+    }
+  };
+
+  const handleDismissRingingCall = async (call: any) => {
+    if (!call) return;
+    setLiveRingingCall(null);
+    await api.dismissIncomingCall(token, call.callId, 'DISMISSED').catch(() => {});
+  };
+
   const handleDeleteEmergency = async () => {
     if (!selectedEmergency || isDeleting) return;
     const eid = selectedEmergency.emergency_id;
@@ -930,6 +1004,51 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
           </button>
         </div>
       </header>
+
+      {/* Live Incoming Phone Ring Banner (from /api/calls/incoming webhook or Test Ring) */}
+      {liveRingingCall && (
+        <div className="bg-emerald-950/95 border-b-2 border-emerald-500 text-emerald-100 px-4 py-2.5 flex flex-wrap justify-between items-center gap-3 text-xs font-mono shadow-lg animate-in fade-in duration-150">
+          <div className="flex items-center gap-3">
+            <span className="h-8 w-8 rounded-full bg-emerald-500/20 border border-emerald-400 flex items-center justify-center text-emerald-300 animate-bounce">
+              <PhoneCall className="w-4 h-4" />
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500 text-slate-950 font-black text-[10px] uppercase tracking-wider animate-pulse">
+                  RINGING
+                </span>
+                <span className="font-bold text-sm text-white">
+                  {liveRingingCall.normalizedPhone || liveRingingCall.phone}
+                </span>
+                {liveRingingCall.callerName && (
+                  <span className="text-emerald-300 text-[11px]">({liveRingingCall.callerName})</span>
+                )}
+              </div>
+              <div className="text-[10px] text-emerald-300/80">
+                Incoming call detected on helpline bridge · Tap to send GPS location SMS immediately
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleSendSmsToRingingCall(liveRingingCall)}
+              disabled={sendingRingSms}
+              className="px-3.5 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition shadow-md disabled:opacity-50"
+            >
+              {sendingRingSms ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+              {sendingRingSms ? 'Sending SMS...' : 'Send Location SMS'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDismissRingingCall(liveRingingCall)}
+              className="px-2.5 py-1.5 rounded bg-resq-900 hover:bg-resq-800 text-resq-300 border border-resq-700 text-xs cursor-pointer transition"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Simulated Call Banner */}
       {incomingCall && showCallForm && (
@@ -2185,8 +2304,26 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 {/* ── REQUEST LIVE LOCATION CARD ───────────────────────────── */}
                 <div className="w-full ops-panel-subtle p-2.5 text-left text-xs space-y-2.5 border border-resq-700">
                   {/* Header */}
-                  <div className="font-mono font-bold text-[10px] uppercase text-resq-300 tracking-wider flex items-center gap-1.5 pb-1 border-b border-resq-800">
-                    <MapPin className="w-3 h-3 text-ops-teal" /> Request Live Location
+                  <div className="font-mono font-bold text-[10px] uppercase text-resq-300 tracking-wider flex items-center justify-between pb-1 border-b border-resq-800">
+                    <span className="flex items-center gap-1.5">
+                      <MapPin className="w-3 h-3 text-ops-teal" /> Request Live Location
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const testPhone = locPhoneInput.replace(/^\+91/, '').length === 10 ? locPhoneInput : '+919876543210';
+                        try {
+                          await api.triggerIncomingCall(testPhone, 'Caller on Helpline', 'LAPTOP_TEST');
+                          toast({ type: 'info', title: 'Test Ring Triggered', message: `Ringing ${testPhone} on laptop...` });
+                        } catch (err: any) {
+                          toast({ type: 'error', title: 'Ring Failed', message: err?.message || 'Could not trigger incoming call.' });
+                        }
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/40 text-[9px] font-bold uppercase cursor-pointer transition flex items-center gap-1"
+                      title="Simulate your phone ringing on this laptop (uses entered number or demo)"
+                    >
+                      <PhoneCall className="w-2.5 h-2.5" /> Test Ring
+                    </button>
                   </div>
 
                   {/* Phone input row */}

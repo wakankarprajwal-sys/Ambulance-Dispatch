@@ -50,6 +50,33 @@
 
 using json = nlohmann::json;
 
+struct IncomingCallEntry {
+    std::string callId;
+    std::string phone;
+    std::string normalizedPhone;
+    std::string callerName;
+    std::string source;
+    std::string status; // RINGING | DISMISSED | SMS_SENT
+    long long createdAtEpoch;
+};
+
+#ifdef _WIN32
+static CRITICAL_SECTION g_incomingCallsCs;
+static bool g_incomingCallsCsInit = []() { InitializeCriticalSection(&g_incomingCallsCs); return true; }();
+struct CallsLockGuard {
+    CallsLockGuard() { EnterCriticalSection(&g_incomingCallsCs); }
+    ~CallsLockGuard() { LeaveCriticalSection(&g_incomingCallsCs); }
+};
+#else
+static pthread_mutex_t g_incomingCallsMutex = PTHREAD_MUTEX_INITIALIZER;
+struct CallsLockGuard {
+    CallsLockGuard() { pthread_mutex_lock(&g_incomingCallsMutex); }
+    ~CallsLockGuard() { pthread_mutex_unlock(&g_incomingCallsMutex); }
+};
+#endif
+
+static std::vector<IncomingCallEntry> g_incomingCalls;
+
 // ── Token generation & SHA-256 helpers for secure location links ─────────────
 static std::string generateSecureToken(size_t len = 32) {
     static const char charset[] =
@@ -1408,6 +1435,127 @@ int main() {
             "WHERE er.status='COMPLETED' ORDER BY er.completed_at DESC LIMIT 20;");
 
         ok(res, payload);
+    });
+
+    // =========================================================================
+    //  INCOMING CALL WEBHOOK & LIVE RINGING MONITOR
+    // =========================================================================
+    // POST /api/calls/incoming — Called by Twilio / Exotel / Android Companion / Demo
+    svr.Post("/api/calls/incoming", [&](const HttpRequest& req, HttpResponse& res) {
+        std::string rawPhone = req.getQuery("phone");
+        std::string callerName = "Incoming Caller";
+        std::string source = "PHONE_WEBHOOK";
+
+        if (!req.body.empty()) {
+            try {
+                json body = json::parse(req.body);
+                if (rawPhone.empty()) {
+                    rawPhone = body.value("phone", body.value("From", body.value("caller_number", "")));
+                }
+                callerName = body.value("callerName", body.value("caller_name", "Incoming Caller"));
+                source = body.value("source", "PHONE_WEBHOOK");
+            } catch (...) {
+                // Support form-urlencoded Twilio/Exotel bodies like From=%2B919876543210&CallerName=...
+                auto pos = req.body.find("From=");
+                if (pos != std::string::npos) {
+                    size_t start = pos + 5;
+                    size_t end = req.body.find('&', start);
+                    rawPhone = req.body.substr(start, end == std::string::npos ? std::string::npos : end - start);
+                }
+            }
+        }
+
+        if (rawPhone.empty()) {
+            badRequest(res, "Missing phone number");
+            return;
+        }
+
+        std::string normalizedPhone;
+        if (!SmsService::normalizeIndianPhoneNumber(rawPhone, normalizedPhone)) {
+            normalizedPhone = rawPhone;
+        }
+
+        long long nowEpoch = static_cast<long long>(std::time(nullptr));
+        std::string callId = "CALL-" + std::to_string(nowEpoch) + "-" + generateSecureToken(4);
+
+        {
+            CallsLockGuard lock;
+            g_incomingCalls.push_back({
+                callId,
+                rawPhone,
+                normalizedPhone,
+                callerName,
+                source,
+                "RINGING",
+                nowEpoch
+            });
+            if (g_incomingCalls.size() > 50) {
+                g_incomingCalls.erase(g_incomingCalls.begin());
+            }
+        }
+
+        created(res, {
+            {"success", true},
+            {"callId", callId},
+            {"phone", rawPhone},
+            {"normalizedPhone", normalizedPhone},
+            {"callerName", callerName},
+            {"status", "RINGING"}
+        });
+    });
+
+    // GET /api/calls/recent — Dispatcher polls for active ringing calls
+    svr.Get("/api/calls/recent", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if (!requireAuth(req, res, auth, ti)) return;
+        long long nowEpoch = static_cast<long long>(std::time(nullptr));
+        json list = json::array();
+        {
+            CallsLockGuard lock;
+            for (auto it = g_incomingCalls.rbegin(); it != g_incomingCalls.rend(); ++it) {
+                // Return active RINGING calls from the last 5 minutes
+                if (it->status == "RINGING" && (nowEpoch - it->createdAtEpoch) <= 300) {
+                    list.push_back({
+                        {"callId", it->callId},
+                        {"phone", it->phone},
+                        {"normalizedPhone", it->normalizedPhone},
+                        {"callerName", it->callerName},
+                        {"source", it->source},
+                        {"status", it->status},
+                        {"createdAtEpoch", it->createdAtEpoch}
+                    });
+                }
+            }
+        }
+        ok(res, list);
+    });
+
+    // POST /api/calls/:id/dismiss — Mark incoming call as answered/dismissed/SMS sent
+    svr.Post("/api/calls/:id/dismiss", [&](const HttpRequest& req, HttpResponse& res) {
+        TokenInfo ti; if (!requireAuth(req, res, auth, ti)) return;
+        std::string callId = req.params.count("id") ? req.params.at("id") : "";
+        std::string newStatus = "DISMISSED";
+        if (!req.body.empty()) {
+            try {
+                json body = json::parse(req.body);
+                newStatus = body.value("status", "DISMISSED");
+            } catch (...) {}
+        }
+        bool found = false;
+        {
+            CallsLockGuard lock;
+            for (auto& c : g_incomingCalls) {
+                if (c.callId == callId) {
+                    c.status = newStatus;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) {
+            notFound(res, "Call not found");
+            return;
+        }
+        ok(res, {{"success", true}, {"callId", callId}, {"status", newStatus}});
     });
 
     // =========================================================================

@@ -2,7 +2,8 @@ import time
 import random
 import secrets
 import hashlib
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from threading import Lock
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import LocationRequest, EmergencyRequest, now_iso
@@ -12,6 +13,83 @@ from app.services.routing_service import routing_graph
 from app.core.dependencies import require_staff
 
 router = APIRouter(tags=["Helpline & SMS Location Sharing"])
+
+_incoming_calls_lock = Lock()
+_incoming_calls: list[dict] = []
+
+
+@router.post("/calls/incoming")
+async def receive_incoming_call(request: Request):
+    raw_phone = request.query_params.get("phone", "")
+    caller_name = "Incoming Caller"
+    source = "PHONE_WEBHOOK"
+
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            raw_phone = raw_phone or body.get("phone") or body.get("From") or body.get("caller_number") or ""
+            caller_name = body.get("callerName") or body.get("caller_name") or caller_name
+            source = body.get("source") or source
+    except Exception:
+        try:
+            form = await request.form()
+            raw_phone = raw_phone or str(form.get("From") or form.get("phone") or "")
+            caller_name = str(form.get("CallerName") or caller_name)
+        except Exception:
+            pass
+
+    if not raw_phone:
+        raise HTTPException(status_code=400, detail="Missing phone number")
+
+    digits = "".join(ch for ch in raw_phone if ch.isdigit())
+    normalized = f"+91{digits[-10:]}" if len(digits) >= 10 else raw_phone
+    now_epoch = int(time.time())
+    call_id = f"CALL-{now_epoch}-{secrets.token_hex(2)}"
+
+    entry = {
+        "callId": call_id,
+        "phone": raw_phone,
+        "normalizedPhone": normalized,
+        "callerName": caller_name,
+        "source": source,
+        "status": "RINGING",
+        "createdAtEpoch": now_epoch,
+    }
+    with _incoming_calls_lock:
+        _incoming_calls.append(entry)
+        if len(_incoming_calls) > 50:
+            _incoming_calls.pop(0)
+
+    return {"success": True, **entry}
+
+
+@router.get("/calls/recent")
+def get_recent_calls(user: dict = Depends(require_staff)):
+    now_epoch = int(time.time())
+    with _incoming_calls_lock:
+        active = [
+            c for c in reversed(_incoming_calls)
+            if c["status"] == "RINGING" and (now_epoch - c["createdAtEpoch"]) <= 300
+        ]
+    return {"success": True, "data": active}
+
+
+@router.post("/calls/{call_id}/dismiss")
+async def dismiss_incoming_call(call_id: str, request: Request, user: dict = Depends(require_staff)):
+    new_status = "DISMISSED"
+    try:
+        body = await request.json()
+        if isinstance(body, dict) and body.get("status"):
+            new_status = body["status"]
+    except Exception:
+        pass
+
+    with _incoming_calls_lock:
+        for c in _incoming_calls:
+            if c["callId"] == call_id:
+                c["status"] = new_status
+                return {"success": True, "callId": call_id, "status": new_status}
+    raise HTTPException(status_code=404, detail="Call not found")
 
 @router.get("/helpline/config")
 def get_helpline_config():
