@@ -15,7 +15,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
-import { isPointInPuneServiceArea } from './serviceArea';
+import { isPointInPuneServiceArea, PUNE_SERVICE_AREA_POLYGON } from './serviceArea';
+import { computePuneHeatmapDemand, isInsidePuneBounds, PUNE_BOUNDS } from './puneHeatmapEngine';
 import { reverseGeocodePune } from './placesService';
 import { api } from './api';
 import { Maximize2, Layers, AlertTriangle } from 'lucide-react';
@@ -48,11 +49,12 @@ function loadMapsAPI(): Promise<void> {
   if (mapsReadyPromise) return mapsReadyPromise;
   mapsReadyPromise = (async () => {
     if (!mapsInitialised) {
-      setOptions({ key: GM_API_KEY!, v: 'weekly', libraries: ['places'] });
+      setOptions({ key: GM_API_KEY!, v: 'weekly', libraries: ['places', 'visualization'] });
       mapsInitialised = true;
     }
     await importLibrary('maps');
     await importLibrary('places');
+    await importLibrary('visualization');
   })();
   return mapsReadyPromise;
 }
@@ -87,6 +89,8 @@ export interface MapViewProps {
   externalHeatmapEnabled?: boolean;
   externalHeatmapHour?: number;
   externalHeatmapData?: any[];
+  heatmapMode?: 'shortage' | 'density';
+  puneOnlyBounds?: boolean;
   minimalUI?: boolean;
 }
 
@@ -376,6 +380,8 @@ export const PuneMap: React.FC<MapViewProps> = ({
   externalHeatmapEnabled,
   externalHeatmapHour,
   externalHeatmapData,
+  heatmapMode = 'shortage',
+  puneOnlyBounds = false,
   minimalUI = false,
 }) => {
   const [mapReady, setMapReady] = useState(false);
@@ -414,6 +420,8 @@ export const PuneMap: React.FC<MapViewProps> = ({
   // const setHeatmapData = setInternalHeatmapData;
 
   const heatmapCirclesRef = useRef<google.maps.Circle[]>([]);
+  const heatmapLayerRef = useRef<any>(null);
+  const puneBoundaryRef = useRef<google.maps.Polygon | null>(null);
 
   // Misc refs
   const lastFitTriggerRef = useRef<any>(null);
@@ -450,6 +458,16 @@ export const PuneMap: React.FC<MapViewProps> = ({
       backgroundColor: '#0a1628',
       gestureHandling: 'greedy',
       clickableIcons: false,
+      ...(puneOnlyBounds
+        ? {
+            minZoom: 11,
+            maxZoom: 16,
+            restriction: {
+              latLngBounds: PUNE_BOUNDS,
+              strictBounds: false,
+            },
+          }
+        : {}),
     };
 
     // mapId and styles are mutually exclusive — only set one
@@ -468,6 +486,20 @@ export const PuneMap: React.FC<MapViewProps> = ({
     const trafficLayer = new google.maps.TrafficLayer();
     trafficLayer.setMap(map);
     trafficLayerRef.current = trafficLayer;
+
+    // Draw Pune Service Area boundary polygon when scoped to Pune
+    if (puneOnlyBounds) {
+      puneBoundaryRef.current = new google.maps.Polygon({
+        paths: PUNE_SERVICE_AREA_POLYGON.map(([lat, lng]) => ({ lat, lng })),
+        strokeColor: '#f97316',
+        strokeOpacity: 0.7,
+        strokeWeight: 2,
+        fillColor: '#f97316',
+        fillOpacity: 0.03,
+        clickable: false,
+        map,
+      });
+    }
 
     // Click on map blank area → location picker
     map.addListener('click', async (e: google.maps.MapMouseEvent) => {
@@ -503,46 +535,138 @@ export const PuneMap: React.FC<MapViewProps> = ({
         const list = res?.data || (Array.isArray(res) ? res : []);
         if (list && list.length > 0) {
           setInternalHeatmapData(list);
+        } else {
+          setInternalHeatmapData(computePuneHeatmapDemand(ambulances, emergencies, heatmapHour).all_areas);
         }
       })
-      .catch((err) => {
-        console.warn('[PuneMap] Heatmap fetch failed:', err);
+      .catch(() => {
+        // Fallback to real-time Pune sector calculation when using C++ backend
+        setInternalHeatmapData(computePuneHeatmapDemand(ambulances, emergencies, heatmapHour).all_areas);
       });
-  }, [heatmapEnabled, heatmapHour, externalHeatmapData]);
+  }, [heatmapEnabled, heatmapHour, externalHeatmapData, ambulances, emergencies]);
 
-  // ---- Heatmap: render/clear circles on map ---------------------------------
+  // ---- Heatmap: render/clear native Google HeatmapLayer + Pune sector circles --
   useEffect(() => {
-    // Clear existing circles
+    // Clear existing circles & heatmap layer
     heatmapCirclesRef.current.forEach((c) => c.setMap(null));
     heatmapCirclesRef.current = [];
+    if (heatmapLayerRef.current) {
+      heatmapLayerRef.current.setMap(null);
+      heatmapLayerRef.current = null;
+    }
 
-    if (!heatmapEnabled || !mapRef.current || heatmapData.length === 0) return;
+    if (!heatmapEnabled || !mapRef.current) return;
 
-    heatmapData.forEach((entry) => {
-      const prob = entry.probability || entry.incident_risk || 0;
-      if (prob <= 0) return;
-      
-      // Dynamic visual styling based on risk severity
-      let fillColor = '#10b981'; // Green (Low Risk)
+    // Strictly restrict heatmap data to Pune Metropolitan Area
+    const puneSectors = heatmapData.filter((e) => isInsidePuneBounds(Number(e.lat), Number(e.lng)));
+    const puneAmbs = ambulances.filter((a) =>
+      isInsidePuneBounds(Number(a.current_lat), Number(a.current_lng))
+    );
+
+    if (puneSectors.length === 0 && puneAmbs.length === 0) return;
+
+    // 1. Native Google Maps HeatmapLayer directly on the map
+    const HeatmapLayerCtor = (google.maps.visualization as any)?.HeatmapLayer;
+    if (HeatmapLayerCtor) {
+      const heatPoints: any[] = [];
+
+      if (heatmapMode === 'density') {
+        // Show where ambulances are MORE concentrated (Green/Cyan/Yellow hotspots)
+        for (const amb of puneAmbs) {
+          const weight = amb.status === 'AVAILABLE' ? 3.5 : 1.5;
+          heatPoints.push({
+            location: new google.maps.LatLng(Number(amb.current_lat), Number(amb.current_lng)),
+            weight,
+          });
+        }
+      } else {
+        // 'shortage' mode: Highlight Pune areas where ambulances are LOW / NEEDED
+        for (const sec of puneSectors) {
+          const deficit = Number(sec.deficit_count ?? 0);
+          const risk = Number(sec.probability ?? sec.incident_risk ?? 0.5);
+          const weight = deficit > 0 ? 2.5 + deficit * 2.5 : Math.max(0.4, risk * 1.5);
+          heatPoints.push({
+            location: new google.maps.LatLng(sec.lat, sec.lng),
+            weight,
+          });
+        }
+      }
+
+      if (heatPoints.length > 0) {
+        const gradient =
+          heatmapMode === 'density'
+            ? [
+                'rgba(0, 255, 170, 0)',
+                'rgba(16, 185, 129, 0.55)',
+                'rgba(6, 182, 212, 0.75)',
+                'rgba(56, 189, 248, 0.9)',
+                'rgba(250, 204, 21, 1)',
+              ]
+            : [
+                'rgba(16, 185, 129, 0)',
+                'rgba(16, 185, 129, 0.45)',
+                'rgba(245, 158, 11, 0.7)',
+                'rgba(249, 115, 22, 0.85)',
+                'rgba(239, 68, 68, 1)',
+              ];
+
+        heatmapLayerRef.current = new HeatmapLayerCtor({
+          data: heatPoints,
+          map: mapRef.current,
+          radius: heatmapMode === 'density' ? 42 : 55,
+          opacity: 0.78,
+          dissipating: true,
+          gradient,
+        });
+      }
+    }
+
+    // 2. Interactive Pune sector rings (clickable for exact ambulance count & shortage)
+    puneSectors.forEach((entry) => {
+      const avail = entry.available_ambulances ?? 0;
+      const req = entry.required_ambulances ?? 2;
+      const deficit = entry.deficit_count ?? Math.max(0, req - avail);
+      const prob = entry.probability || entry.incident_risk || 0.5;
+
+      let fillColor = '#10b981'; // Green = Adequate / More ambulances
       let strokeColor = '#059669';
-      let radius = 700;
-      let opacity = 0.35;
+      let radius = 950;
+      let fillOpacity = 0.18;
 
-      if (prob >= 0.70) {
-        fillColor = '#ef4444'; // Red (Critical Risk)
-        strokeColor = '#b91c1c';
-        radius = 1600;
-        opacity = 0.55;
-      } else if (prob >= 0.45) {
-        fillColor = '#f59e0b'; // Amber (Elevated Risk)
-        strokeColor = '#d97706';
-        radius = 1200;
-        opacity = 0.45;
-      } else if (prob >= 0.20) {
-        fillColor = '#3b82f6'; // Blue / Teal (Moderate)
-        strokeColor = '#2563eb';
-        radius = 900;
-        opacity = 0.40;
+      if (heatmapMode === 'density') {
+        if (avail >= 4) {
+          fillColor = '#10b981'; // High fleet density
+          strokeColor = '#34d399';
+          radius = 1200;
+          fillOpacity = 0.28;
+        } else if (avail >= 2) {
+          fillColor = '#06b6d4'; // Moderate fleet density
+          strokeColor = '#22d3ee';
+          radius = 1000;
+          fillOpacity = 0.2;
+        } else {
+          fillColor = '#ef4444'; // Low ambulance count!
+          strokeColor = '#f87171';
+          radius = 1350;
+          fillOpacity = 0.3;
+        }
+      } else {
+        if (deficit > 0) {
+          fillColor = '#ef4444'; // Red = Low Ambulances / Shortage
+          strokeColor = '#f87171';
+          radius = 1400;
+          fillOpacity = 0.26;
+        } else if (avail <= req) {
+          fillColor = '#f59e0b'; // Amber = Low Buffer
+          strokeColor = '#fbbf24';
+          radius = 1100;
+          fillOpacity = 0.2;
+        } else {
+          fillColor = '#10b981'; // Green = High Coverage (More ambulances)
+          strokeColor = '#34d399';
+          radius = 950;
+          fillOpacity = 0.16;
+        }
       }
 
       const circle = new google.maps.Circle({
@@ -550,23 +674,31 @@ export const PuneMap: React.FC<MapViewProps> = ({
         center: { lat: entry.lat, lng: entry.lng },
         radius,
         fillColor,
-        fillOpacity: opacity,
+        fillOpacity,
         strokeColor,
-        strokeOpacity: 0.8,
+        strokeOpacity: 0.85,
         strokeWeight: 2,
         clickable: true,
         zIndex: 2,
       });
 
-      // Show info window on click of hotspot circle
       circle.addListener('click', () => {
         if (!infoWindowRef.current) infoWindowRef.current = new google.maps.InfoWindow();
+        const statusLabel =
+          deficit > 0
+            ? `LOW AMBULANCES — ${deficit} NEEDED`
+            : avail > req
+            ? `HIGH COVERAGE (+${avail - req} surplus)`
+            : 'BALANCED BUFFER';
+        const statusColor = deficit > 0 ? '#dc2626' : avail > req ? '#059669' : '#d97706';
+
         const contentStr = `
-          <div style="font-family: monospace; padding: 6px; color: #0f172a;">
-            <div style="font-weight: bold; font-size: 13px; color: #b91c1c; text-transform: uppercase;">${entry.name} (${entry.node_id})</div>
-            <div style="font-size: 11px; margin-top: 4px;">Incident Probability: <strong>${Math.round(prob * 100)}%</strong></div>
-            ${entry.available_ambulances !== undefined ? `<div style="font-size: 11px; color: ${entry.available_ambulances === 0 ? '#dc2626' : '#16a34a'};">Available Fleet: <strong>${entry.available_ambulances} units</strong></div>` : ''}
-            ${entry.deficit_count ? `<div style="font-size: 11px; color: #dc2626; font-weight: bold;">Status: SHORTAGE (${entry.deficit_count} needed)</div>` : ''}
+          <div style="font-family: monospace; padding: 6px; color: #0f172a; min-width: 210px;">
+            <div style="font-weight: bold; font-size: 12px; color: ${statusColor}; text-transform: uppercase;">${entry.name} (${entry.node_id})</div>
+            <div style="font-size: 11px; margin-top: 4px;">Available Nearby: <strong style="color:${avail === 0 ? '#dc2626' : '#059669'}">${avail} units</strong></div>
+            <div style="font-size: 11px;">Required for Hour: <strong>${req} units</strong></div>
+            <div style="font-size: 11px;">Incident Risk: <strong>${Math.round(prob * 100)}%</strong></div>
+            <div style="font-size: 11px; margin-top: 4px; color: ${statusColor}; font-weight: bold;">${statusLabel}</div>
           </div>
         `;
         infoWindowRef.current.setContent(contentStr);
@@ -580,8 +712,12 @@ export const PuneMap: React.FC<MapViewProps> = ({
     return () => {
       heatmapCirclesRef.current.forEach((c) => c.setMap(null));
       heatmapCirclesRef.current = [];
+      if (heatmapLayerRef.current) {
+        heatmapLayerRef.current.setMap(null);
+        heatmapLayerRef.current = null;
+      }
     };
-  }, [heatmapEnabled, heatmapData]);
+  }, [heatmapEnabled, heatmapData, heatmapMode, ambulances]);
 
   // Dynamically update map style when theme changes
   useEffect(() => {
@@ -897,6 +1033,8 @@ export const PuneMap: React.FC<MapViewProps> = ({
       for (const m of hospMarkersRef.current.values()) m.setMap(null);
       for (const m of emgMarkersRef.current.values())  m.setMap(null);
       if (selMarkerRef.current) selMarkerRef.current.setMap(null);
+      heatmapLayerRef.current?.setMap(null);
+      puneBoundaryRef.current?.setMap(null);
       baseRouteRef.current?.setMap(null);
       trafficLinesRef.current.forEach(l => l.setMap(null));
       ambMarkersRef.current.clear();

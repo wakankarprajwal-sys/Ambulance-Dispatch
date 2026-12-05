@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api';
 import { PuneMap } from './PuneMap';
+import { computePuneHeatmapDemand } from './puneHeatmapEngine';
 import { useToast } from './ToastContext';
 import { playEmergencyAlertSound } from './soundService';
 import type { RoadRouteResult } from './routingService';
@@ -106,6 +107,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   // Dedicated Heatmap & Ambulance Demand state
   const [heatmapHour, setHeatmapHour] = useState<number>(new Date().getHours());
+  const [heatmapMode, setHeatmapMode] = useState<'shortage' | 'density'>('shortage');
   const [heatmapDemandData, setHeatmapDemandData] = useState<any>(null);
   const [heatmapDemandLoading, setHeatmapDemandLoading] = useState(false);
 
@@ -196,15 +198,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   };
 
   const loadHeatmapDemand = async (hr?: number) => {
+    const targetHr = hr !== undefined ? hr : heatmapHour;
     try {
       setHeatmapDemandLoading(true);
-      const targetHr = hr !== undefined ? hr : heatmapHour;
       const res = await api.getHeatmapDemand(token, targetHr);
-      if (res?.data) {
+      if (res?.data?.all_areas?.length > 0) {
         setHeatmapDemandData(res.data);
+      } else {
+        setHeatmapDemandData(computePuneHeatmapDemand(displayAmbulances, emergencies, targetHr));
       }
-    } catch (err) {
-      console.warn('Failed to load heatmap demand:', err);
+    } catch {
+      // C++ backend doesn't expose /analytics/heatmap/demand — compute live from Pune fleet & emergencies
+      setHeatmapDemandData(computePuneHeatmapDemand(displayAmbulances, emergencies, targetHr));
     } finally {
       setHeatmapDemandLoading(false);
     }
@@ -212,9 +217,9 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   useEffect(() => {
     if (activeTab === 'heatmap') {
-      loadHeatmapDemand(heatmapHour);
+      setHeatmapDemandData(computePuneHeatmapDemand(displayAmbulances, emergencies, heatmapHour));
     }
-  }, [activeTab, heatmapHour]);
+  }, [activeTab, heatmapHour, simFleet.length, emergencies.length]);
 
   const refreshData = async (silent = false) => {
     try {
@@ -2716,14 +2721,35 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
           {/* Main Grid: Live Interactive Map (Left) + Demand Shortage Table (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left 7 Cols: Full Predictive Google Map */}
+            {/* Left 7 Cols: Full Predictive Google Map (Pune Only) */}
             <div className="lg:col-span-7 ops-panel overflow-hidden border border-resq-800 shadow-xl flex flex-col">
-              <div className="p-2.5 bg-resq-900 border-b border-resq-800 flex justify-between items-center text-xs font-mono">
+              <div className="p-2.5 bg-resq-900 border-b border-resq-800 flex flex-wrap justify-between items-center gap-2 text-xs font-mono">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-orange-400 animate-pulse" />
-                  <span className="font-bold text-resq-100 uppercase tracking-wider">Spatial Risk Map &amp; Fleet Presence</span>
+                  <span className="font-bold text-resq-100 uppercase tracking-wider">Pune Coverage &amp; Shortage Heatmap</span>
                 </div>
-                <span className="text-[10px] text-resq-400">Click any hotspot zone for node telemetry</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => setHeatmapMode('shortage')}
+                    className={`px-2 py-1 text-[10px] font-bold uppercase border cursor-pointer transition ${
+                      heatmapMode === 'shortage'
+                        ? 'bg-rose-950/90 text-rose-300 border-rose-500'
+                        : 'bg-resq-950 text-resq-400 border-resq-700 hover:text-white'
+                    }`}
+                  >
+                    Low / Needed Zones
+                  </button>
+                  <button
+                    onClick={() => setHeatmapMode('density')}
+                    className={`px-2 py-1 text-[10px] font-bold uppercase border cursor-pointer transition ${
+                      heatmapMode === 'density'
+                        ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500'
+                        : 'bg-resq-950 text-resq-400 border-resq-700 hover:text-white'
+                    }`}
+                  >
+                    More Ambulances
+                  </button>
+                </div>
               </div>
               <div className="flex-1 min-h-[520px]">
                 <PuneMap
@@ -2733,6 +2759,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   externalHeatmapEnabled={true}
                   externalHeatmapHour={heatmapHour}
                   externalHeatmapData={heatmapDemandData?.all_areas || []}
+                  heatmapMode={heatmapMode}
+                  puneOnlyBounds={true}
                   onAmbulanceSelect={(amb: any) => setSelectedAmbulanceDetails(amb as SimulatedAmbulanceState)}
                 />
               </div>
