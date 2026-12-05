@@ -84,15 +84,24 @@ class DispatchService:
             candidates.append({
                 "ambulance_id": amb.id,
                 "ambulance_code": amb.ambulance_id,
+                "ambulanceId": amb.ambulance_id,
+                "ambulanceDbId": amb.id,
                 "type": amb.type,
                 "status": amb.status,
                 "current_node": amb_node,
+                "currentLat": amb.current_lat,
+                "currentLng": amb.current_lng,
                 "distance_km": round(dist, 2),
+                "distanceKm": round(dist, 2),
                 "eta_minutes": round(eta, 1),
+                "etaMinutes": round(eta, 1),
                 "route_path": path,
+                "routePath": path,
                 "suitability_score": suitability_score,
                 "driver": driver_info,
-                "is_recommended": False
+                "driverName": driver_info["name"] if driver_info else "Assigned Driver",
+                "is_recommended": False,
+                "isRecommended": False,
             })
 
         # Sort primarily by lowest ETA, secondarily by highest suitability score
@@ -100,6 +109,7 @@ class DispatchService:
 
         if candidates:
             candidates[0]["is_recommended"] = True
+            candidates[0]["isRecommended"] = True
 
         return candidates
 

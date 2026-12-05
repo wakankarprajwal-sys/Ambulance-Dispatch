@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.models.entities import EmergencyRequest
+from app.models.entities import EmergencyRequest, Ambulance, Hospital
 from app.schemas.dtos import AssignRequest
 from app.services.dispatch_service import dispatch_service
 from app.services.hospital_service import hospital_service
@@ -28,19 +28,62 @@ def get_recommendation(
     candidates = dispatch_service.recommend_ambulances(db, e)
     hospital_candidates = hospital_service.recommend_hospitals(db, e)
     top_hospital = hospital_candidates[0] if hospital_candidates else None
+    top_amb = candidates[0] if candidates else None
 
     return {
         "success": True,
         "message": f"Found {len(candidates)} available ambulances and {len(hospital_candidates)} suitable hospitals",
         "data": {
+            "found": len(candidates) > 0,
             "emergency_id": e.emergency_id,
             "severity": e.severity,
             "target_node": e.nearest_node,
+            "ambulanceId": top_amb["ambulanceId"] if top_amb else None,
+            "ambulanceType": top_amb["type"] if top_amb else None,
+            "driverName": top_amb["driverName"] if top_amb else None,
+            "distanceKm": top_amb["distanceKm"] if top_amb else 0,
+            "etaMinutes": top_amb["etaMinutes"] if top_amb else 0,
+            "routePath": top_amb["routePath"] if top_amb else [],
+            "reason": (
+                f"Nearest {top_amb['type']} unit ({top_amb['distanceKm']} km, ~{top_amb['etaMinutes']} min)"
+                if top_amb else "No available units"
+            ),
             "candidates": candidates,
             "recommended_hospital": top_hospital,
             "hospital_candidates": hospital_candidates
         }
     }
+
+def _resolve_assign_ids(db: Session, body: AssignRequest):
+    req_ref = body.request_id if body.request_id is not None else body.emergencyId
+    if isinstance(req_ref, int) or (isinstance(req_ref, str) and req_ref.isdigit()):
+        req_obj = db.query(EmergencyRequest).filter(EmergencyRequest.id == int(req_ref)).first()
+    else:
+        req_obj = db.query(EmergencyRequest).filter(EmergencyRequest.emergency_id == str(req_ref)).first()
+    if not req_obj:
+        raise HTTPException(status_code=404, detail="Emergency request not found")
+
+    amb_ref = body.ambulance_id if body.ambulance_id is not None else body.ambulanceId
+    if isinstance(amb_ref, int) or (isinstance(amb_ref, str) and amb_ref.isdigit()):
+        amb_obj = db.query(Ambulance).filter(Ambulance.id == int(amb_ref)).first()
+    else:
+        amb_obj = db.query(Ambulance).filter(Ambulance.ambulance_id == str(amb_ref)).first()
+    if not amb_obj:
+        raise HTTPException(status_code=404, detail="Ambulance not found")
+
+    hosp_ref = body.hospital_id if body.hospital_id is not None else body.hospitalId
+    hosp_db_id = None
+    if hosp_ref is not None and str(hosp_ref).strip() != "":
+        if isinstance(hosp_ref, int) or (isinstance(hosp_ref, str) and hosp_ref.isdigit()):
+            hosp_obj = db.query(Hospital).filter(Hospital.id == int(hosp_ref)).first()
+        else:
+            hosp_obj = db.query(Hospital).filter(Hospital.hospital_id == str(hosp_ref)).first()
+        hosp_db_id = hosp_obj.id if hosp_obj else None
+
+    route = body.route_path if body.route_path is not None else (body.routePath or [])
+    eta = body.eta_minutes if body.eta_minutes is not None else (body.etaMinutes or 0.0)
+    dist = body.distance_km if body.distance_km is not None else (body.distanceKm or 0.0)
+    return req_obj, amb_obj.id, hosp_db_id, route, eta, dist
 
 @router.post("/assign")
 def assign_ambulance(
@@ -49,18 +92,18 @@ def assign_ambulance(
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
+    emergency, amb_db_id, hosp_db_id, route, eta, dist = _resolve_assign_ids(db, body)
     result = assignment_service.assign_ambulance(
         db=db,
-        request_id=body.request_id,
-        ambulance_id=body.ambulance_id,
-        hospital_id=body.hospital_id,
-        route_path=body.route_path,
-        eta_minutes=body.eta_minutes or 0.0,
-        distance_km=body.distance_km or 0.0,
+        request_id=emergency.id,
+        ambulance_id=amb_db_id,
+        hospital_id=hosp_db_id,
+        route_path=route,
+        eta_minutes=eta,
+        distance_km=dist,
         assigned_by=user.get("username", "DISPATCHER")
     )
-    emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == body.request_id).first()
-    if emergency and emergency.contact_number:
+    if emergency.contact_number:
         background_tasks.add_task(
             sms_service.notify_emergency_event,
             emergency.emergency_id,
@@ -77,18 +120,18 @@ def reassign_ambulance(
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
+    emergency, amb_db_id, hosp_db_id, route, eta, dist = _resolve_assign_ids(db, body)
     result = assignment_service.reassign_ambulance(
         db=db,
-        request_id=body.request_id,
-        new_ambulance_id=body.ambulance_id,
-        hospital_id=body.hospital_id,
-        route_path=body.route_path,
-        eta_minutes=body.eta_minutes or 0.0,
-        distance_km=body.distance_km or 0.0,
+        request_id=emergency.id,
+        new_ambulance_id=amb_db_id,
+        hospital_id=hosp_db_id,
+        route_path=route,
+        eta_minutes=eta,
+        distance_km=dist,
         assigned_by=user.get("username", "DISPATCHER")
     )
-    emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == body.request_id).first()
-    if emergency and emergency.contact_number:
+    if emergency.contact_number:
         background_tasks.add_task(
             sms_service.notify_emergency_event,
             emergency.emergency_id,

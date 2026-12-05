@@ -1,4 +1,4 @@
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Union
 from pydantic import BaseModel, Field
 
 # ── Generic Response Envelope ────────────────────────────────────────────────
@@ -44,12 +44,18 @@ class CancelEmergencyRequest(BaseModel):
 
 # ── Dispatch Schemas ─────────────────────────────────────────────────────────
 class AssignRequest(BaseModel):
-    request_id: int
-    ambulance_id: int
-    hospital_id: Optional[int] = None
-    route_path: Optional[List[str]] = []
-    eta_minutes: Optional[float] = 0.0
-    distance_km: Optional[float] = 0.0
+    request_id: Optional[Union[int, str]] = None
+    emergencyId: Optional[str] = None
+    ambulance_id: Optional[Union[int, str]] = None
+    ambulanceId: Optional[str] = None
+    hospital_id: Optional[Union[int, str]] = None
+    hospitalId: Optional[str] = None
+    route_path: Optional[List[str]] = None
+    routePath: Optional[List[str]] = None
+    eta_minutes: Optional[float] = None
+    etaMinutes: Optional[float] = None
+    distance_km: Optional[float] = None
+    distanceKm: Optional[float] = None
 
 # ── Ambulance & Driver Schemas ───────────────────────────────────────────────
 class AmbulanceStatusRequest(BaseModel):
