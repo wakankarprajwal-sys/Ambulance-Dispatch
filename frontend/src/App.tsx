@@ -57,17 +57,84 @@ function detectActiveRoute(): 'share-location' | 'dispatcher' | 'driver' | 'pati
   return 'patient';
 }
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: '' };
+  }
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, errorMsg: error?.message || 'Unexpected UI error' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen bg-[#070a10] text-slate-100 flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-2xl border border-rose-500/40 bg-[#0e1420] p-6 text-center space-y-4 shadow-2xl">
+            <div className="w-12 h-12 rounded-full bg-rose-500/15 border border-rose-500/40 text-rose-400 flex items-center justify-center mx-auto">
+              <Siren className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg font-bold text-white">संजीवनी (SANJIVANI) — Display Recovery</h2>
+            <p className="text-xs text-slate-400 font-mono break-words">{this.state.errorMsg}</p>
+            <div className="flex gap-2 justify-center pt-2">
+              <button
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer transition"
+              >
+                Reload View
+              </button>
+              <button
+                onClick={() => { window.location.href = '/'; }}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-slate-700 cursor-pointer transition"
+              >
+                Patient SOS Home
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const App: React.FC = () => {
-  const activeRoute = detectActiveRoute();
+  const [activeRoute, setActiveRoute] = useState<'share-location' | 'dispatcher' | 'driver' | 'patient'>(() =>
+    detectActiveRoute()
+  );
+
+  useEffect(() => {
+    const onPopState = () => setActiveRoute(detectActiveRoute());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateToRoute = (route: 'patient' | 'dispatcher' | 'driver') => {
+    const targetPath = route === 'patient' ? '/' : `/${route}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setActiveRoute(route);
+  };
 
   // If opening a secure location sharing SMS link, render dedicated recipient consent page
   if (activeRoute === 'share-location') {
-    return <LocationSharePage />;
+    return (
+      <AppErrorBoundary>
+        <LocationSharePage />
+      </AppErrorBoundary>
+    );
   }
 
-  // If opening Patient portal, render the complete RapidAid Patient Portal directly
+  // If opening Patient portal, render the Sanjivani Patient Portal directly
   if (activeRoute === 'patient') {
-    return <PatientPortal />;
+    return (
+      <AppErrorBoundary>
+        <PatientPortal onNavigateRoute={navigateToRoute} />
+      </AppErrorBoundary>
+    );
   }
 
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
@@ -130,7 +197,8 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex-1 w-full min-h-screen bg-slate-50 dark:bg-[#070a10] text-slate-900 dark:text-slate-100 flex flex-col font-sans overflow-x-hidden transition-colors duration-200">
+    <AppErrorBoundary>
+      <div className="flex-1 w-full min-h-screen bg-slate-50 dark:bg-[#070a10] text-slate-900 dark:text-slate-100 flex flex-col font-sans overflow-x-hidden transition-colors duration-200">
       {/* Role-Specific Header */}
       <header className="sticky top-0 z-50 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0a0f19]/95 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center justify-between shadow-xs transition-colors duration-200">
         <div className="flex items-center gap-3">
@@ -164,6 +232,24 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {/* Quick Portal Switcher */}
+          <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
+            {(['patient', 'dispatcher', 'driver'] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => navigateToRoute(r)}
+                className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
+                  activeRoute === r
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : 'Driver'}
+              </button>
+            ))}
+          </nav>
+
           <div className="hidden lg:flex flex-col items-end pr-3 mr-1 border-r border-slate-200 dark:border-slate-800">
             <span className="text-[9px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold">CAD Clock</span>
             <MissionClock />
@@ -235,7 +321,8 @@ export const App: React.FC = () => {
             />
           ))}
       </main>
-    </div>
+      </div>
+    </AppErrorBoundary>
   );
 };
 

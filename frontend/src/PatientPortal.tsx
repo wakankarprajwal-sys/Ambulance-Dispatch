@@ -58,7 +58,9 @@ const STAGES = [
   { title: 'Arriving now', desc: 'Paramedic crew arriving on site' },
 ];
 
-export const PatientPortal: React.FC = () => {
+export const PatientPortal: React.FC<{
+  onNavigateRoute?: (route: 'patient' | 'dispatcher' | 'driver') => void;
+}> = ({ onNavigateRoute }) => {
   const { toast } = useToast();
 
   // Zero-Internet Rural Offline Mode
@@ -485,7 +487,28 @@ export const PatientPortal: React.FC = () => {
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            {onNavigateRoute && (
+              <nav className="hidden md:inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
+                <span className="px-3 py-1 rounded-full bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs">
+                  Patient SOS
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('dispatcher')}
+                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+                >
+                  Dispatcher
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('driver')}
+                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+                >
+                  Driver
+                </button>
+              </nav>
+            )}
             <ThemeToggle variant="pill" />
             <a
               href="tel:108"
@@ -528,16 +551,25 @@ export const PatientPortal: React.FC = () => {
                 Press <strong className="text-rose-600 dark:text-rose-400">SOS</strong> for instant dispatch to your location — no form needed.
               </p>
               
-              {/* Rural Zero-Internet SMS Fallback Button */}
-              <button
-                type="button"
-                onClick={() => setShowOfflineModal(true)}
-                className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold cursor-pointer transition"
-                title="Send SOS without internet using 2G GSM cellular network"
-              >
-                <SignalLow className="w-3.5 h-3.5" />
-                <span>Zero-Internet? Rural SMS SOS</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {/* Rural Zero-Internet SMS Fallback Button */}
+                <button
+                  type="button"
+                  onClick={() => setShowOfflineModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 text-xs font-semibold cursor-pointer transition"
+                  title="Send SOS without internet using 2G GSM cellular network"
+                >
+                  <SignalLow className="w-3.5 h-3.5" />
+                  <span>Zero-Internet? Rural SMS SOS</span>
+                </button>
+                <a
+                  href="#booking-section"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-200/80 dark:bg-slate-800/80 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 text-xs font-semibold transition"
+                >
+                  <MapPin className="w-3.5 h-3.5 text-[#E53935]" />
+                  <span>Pick Location &amp; Book ↓</span>
+                </a>
+              </div>
             </div>
           </div>
 

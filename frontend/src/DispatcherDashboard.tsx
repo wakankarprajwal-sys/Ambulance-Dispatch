@@ -2147,11 +2147,24 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   <div className="w-10 h-10 mx-auto bg-resq-900 border border-resq-700 flex items-center justify-center text-ops-teal">
                     <ShieldCheck className="w-5 h-5" />
                   </div>
-                  <div className="space-y-1">
-                    <h3 className="font-mono font-bold text-xs text-resq-100 uppercase tracking-wider">CAD Dispatcher Standby</h3>
+                  <div className="space-y-1.5">
+                    <h3 className="font-mono font-bold text-xs text-resq-100 uppercase tracking-wider">Dispatcher Ready</h3>
                     <p className="text-[11px] text-resq-400 max-w-xs mx-auto leading-relaxed">
-                      Select an incoming incident from Queue to inspect telemetry, run C++ Dijkstra allocation, and preview road route.
+                      Select an incoming incident from the queue or click an ambulance on the map to inspect telemetry and route.
                     </p>
+                    {unassignedCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextPending = emergencies.find((e: any) => e.status === 'PENDING' || e.status === 'AWAITING_DISPATCH');
+                          if (nextPending) handleSelectEmergency(nextPending);
+                        }}
+                        className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold uppercase tracking-wider cursor-pointer transition shadow-sm"
+                      >
+                        <ShieldAlert className="w-3.5 h-3.5 animate-pulse" />
+                        Select Next Pending ({unassignedCount})
+                      </button>
+                    )}
                   </div>
                 </div>
 
