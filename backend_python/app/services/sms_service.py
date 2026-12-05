@@ -11,24 +11,15 @@ logger = logging.getLogger("sanjivani.sms")
 
 INDIAN_MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
 
-EVENT_TEMPLATE_ATTRS = {
-    "BOOKED": "FAST2SMS_DLT_TEMPLATE_BOOKED",
-    "ASSIGNED": "FAST2SMS_DLT_TEMPLATE_ASSIGNED",
-    "DISPATCHED": "FAST2SMS_DLT_TEMPLATE_DISPATCHED",
-    "ARRIVED": "FAST2SMS_DLT_TEMPLATE_ARRIVED",
-    "LOCATION_REQUEST": "FAST2SMS_DLT_TEMPLATE_LOCATION",
-}
-
 
 class Fast2SmsService:
     """
-    Fast2SMS REST API v2 integration for Sanjivani Emergency Ambulance Dispatch.
+    Fast2SMS Quick SMS ('q') integration for Sanjivani Emergency Ambulance Dispatch.
 
-    Pricing & Route Policy:
-      - Uses DLT route ('dlt', ~Rs 0.25/SMS) by default.
-      - Never silently falls back to Quick SMS ('q', Rs 7/segment).
-      - Quick SMS ('q') is only used if FAST2SMS_ROUTE=q is explicitly configured.
-      - Reads FAST2SMS_API_KEY and DLT settings strictly from environment variables.
+    - Uses Quick SMS route ('q') exclusively without attempting DLT or silently switching routes.
+    - Enforces short <=160-character single-segment messages.
+    - Prevents duplicate notifications per (emergency_id, event_type).
+    - Reads FAST2SMS_API_KEY strictly from environment variables.
     """
 
     def __init__(self):
@@ -48,7 +39,7 @@ class Fast2SmsService:
 
     @property
     def route(self) -> str:
-        return (getattr(settings, "FAST2SMS_ROUTE", "dlt") or "dlt").strip().lower()
+        return (getattr(settings, "FAST2SMS_ROUTE", "q") or "q").strip().lower()
 
     @staticmethod
     def mask_phone(phone: str) -> str:
@@ -75,60 +66,33 @@ class Fast2SmsService:
             return False, "Invalid Indian mobile number (expected 10 digits starting with 6-9)"
         return True, normalized
 
-    def get_dlt_template_id(self, event_type: str) -> Optional[str]:
-        attr = EVENT_TEMPLATE_ATTRS.get((event_type or "").upper())
-        if not attr:
-            return None
-        val = getattr(settings, attr, None)
-        return val.strip() if isinstance(val, str) and val.strip() else None
-
-    def get_dlt_status(self) -> Dict[str, Any]:
-        sender_id = (getattr(settings, "FAST2SMS_DLT_SENDER_ID", None) or "").strip()
-        entity_id = (getattr(settings, "FAST2SMS_DLT_ENTITY_ID", None) or "").strip()
-        templates = {
-            ev: bool(self.get_dlt_template_id(ev))
-            for ev in ("BOOKED", "ASSIGNED", "DISPATCHED", "ARRIVED", "LOCATION_REQUEST")
-        }
+    def get_status(self) -> Dict[str, Any]:
         return {
             "sms_enabled": self.enabled,
             "provider": self.provider,
             "route": self.route,
             "api_key_configured": bool(self.api_key),
-            "dlt_sender_id_configured": bool(sender_id),
-            "dlt_entity_id_configured": bool(entity_id),
-            "dlt_templates_configured": templates,
-            "dlt_ready_for_lifecycle": bool(sender_id) and all(
-                templates[k] for k in ("BOOKED", "ASSIGNED", "DISPATCHED", "ARRIVED")
-            ),
+            "quick_sms_ready": self.enabled and self.provider == "FAST2SMS" and self.route == "q" and bool(self.api_key),
         }
 
     @staticmethod
-    def build_short_message(event_type: str, emergency_id: str, ambulance_code: str = "") -> Tuple[str, str]:
+    def build_short_message(event_type: str, emergency_id: str, ambulance_code: str = "") -> str:
         """
-        Builds a concise <=160-char SMS (1 GSM-7 segment) and pipe-delimited DLT variables_values.
-        Returns (message_text, dlt_variables_values).
+        Builds a concise <=160-char SMS (1 GSM-7 segment) including booking ID & status.
         """
         eid = (emergency_id or "EMS")[:24]
         amb = (ambulance_code or "AMB")[:16]
         ev = (event_type or "").upper()
 
         if ev == "BOOKED":
-            text = f"Sanjivani: Booking {eid} confirmed. Ambulance allocation in progress. Helpline: 108"
-            vars_val = f"{eid}|AWAITING_DISPATCH"
-        elif ev == "ASSIGNED":
-            text = f"Sanjivani: {amb} assigned for {eid}. Crew preparing dispatch."
-            vars_val = f"{eid}|{amb}|ASSIGNED"
-        elif ev == "DISPATCHED":
-            text = f"Sanjivani: {amb} dispatched for {eid} and is en route to you."
-            vars_val = f"{eid}|{amb}|EN_ROUTE"
-        elif ev == "ARRIVED":
-            text = f"Sanjivani: {amb} has arrived at your location for {eid}."
-            vars_val = f"{eid}|{amb}|AT_SCENE"
-        else:
-            text = f"Sanjivani: Status update for {eid}."
-            vars_val = f"{eid}|UPDATE"
-
-        return text, vars_val
+            return f"Sanjivani: Booking {eid} confirmed. Ambulance allocation in progress. Helpline: 108"
+        if ev == "ASSIGNED":
+            return f"Sanjivani: {amb} assigned for {eid}. Crew preparing dispatch."
+        if ev == "DISPATCHED":
+            return f"Sanjivani: {amb} dispatched for {eid} and is en route to you."
+        if ev == "ARRIVED":
+            return f"Sanjivani: {amb} has arrived at your location for {eid}."
+        return f"Sanjivani: Status update for {eid}."
 
     def _record_log(
         self,
@@ -200,12 +164,12 @@ class Fast2SmsService:
         message: str,
         event_type: str = "LOCATION_REQUEST",
         emergency_id: str = "",
-        variables_values: Optional[str] = None,
         db: Optional[Session] = None,
+        **kwargs,
     ) -> Dict[str, Any]:
         """
-        Sends an SMS through Fast2SMS (DLT by default) or MOCK mode.
-        Never raises exceptions; always returns a structured status dict.
+        Sends an SMS through Fast2SMS Quick SMS ('q') or MOCK mode.
+        Never attempts DLT, never silently switches routes, and never raises exceptions.
         """
         masked = self.mask_phone(phone)
 
@@ -221,7 +185,6 @@ class Fast2SmsService:
 
         normalized = norm_or_err
 
-        # MOCK mode fallback when SMS_PROVIDER=MOCK or API key is missing
         if self.provider == "MOCK" or not self.api_key:
             logger.info("[SMS MOCK] to=%s event=%s ref=%s len=%d", masked, event_type, emergency_id, len(message))
             self._record_log(db, emergency_id, event_type, normalized, "SENT_MOCK", "mock", "Simulated in MOCK mode")
@@ -234,56 +197,22 @@ class Fast2SmsService:
             }
 
         route = self.route
+        if route != "q":
+            reason = f"Unsupported route '{route}'. Quick SMS ('q') is required; will not silently switch routes."
+            logger.error("[SMS] %s", reason)
+            self._record_log(db, emergency_id, event_type, normalized, "INVALID_ROUTE", route, reason)
+            return {"success": False, "provider": "FAST2SMS", "route": route, "status": "INVALID_ROUTE", "error": reason}
+
         headers = {
             "authorization": self.api_key,
             "Content-Type": "application/json",
         }
-
-        if route == "dlt":
-            sender_id = (getattr(settings, "FAST2SMS_DLT_SENDER_ID", None) or "").strip()
-            template_id = self.get_dlt_template_id(event_type)
-            entity_id = (getattr(settings, "FAST2SMS_DLT_ENTITY_ID", None) or "").strip()
-
-            missing = []
-            if not sender_id:
-                missing.append("FAST2SMS_DLT_SENDER_ID")
-            if not template_id:
-                missing.append(EVENT_TEMPLATE_ATTRS.get(event_type.upper(), "DLT_TEMPLATE_ID"))
-
-            if missing:
-                reason = f"DLT credentials missing ({', '.join(missing)}). Will not fall back to Quick SMS."
-                logger.warning("[SMS] %s | event=%s ref=%s", reason, event_type, emergency_id)
-                self._record_log(db, emergency_id, event_type, normalized, "SKIPPED_DLT_UNCONFIGURED", "dlt", reason)
-                return {
-                    "success": False,
-                    "provider": "FAST2SMS",
-                    "route": "dlt",
-                    "status": "SKIPPED_DLT_UNCONFIGURED",
-                    "error": reason,
-                }
-
-            payload: Dict[str, Any] = {
-                "route": "dlt",
-                "sender_id": sender_id,
-                "message": template_id,
-                "numbers": normalized,
-            }
-            if variables_values:
-                payload["variables_values"] = variables_values
-            if entity_id:
-                payload["entity_id"] = entity_id
-        elif route == "q":
-            # Explicit Quick SMS route only when FAST2SMS_ROUTE=q is explicitly set
-            payload = {
-                "route": "q",
-                "message": message,
-                "flash": 0,
-                "numbers": normalized,
-            }
-        else:
-            reason = f"Unsupported FAST2SMS_ROUTE '{route}'. Use 'dlt' (recommended) or 'q'."
-            logger.error("[SMS] %s", reason)
-            return {"success": False, "provider": "FAST2SMS", "route": route, "status": "INVALID_ROUTE", "error": reason}
+        payload = {
+            "route": "q",
+            "message": message,
+            "flash": 0,
+            "numbers": normalized,
+        }
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -295,34 +224,34 @@ class Fast2SmsService:
 
                 gateway_msg = str(data.get("message", ""))
                 if response.status_code == 200 and data.get("return") is True:
-                    logger.info("[SMS SENT] to=%s route=%s event=%s ref=%s req_id=%s", masked, route, event_type, emergency_id, data.get("request_id"))
-                    self._record_log(db, emergency_id, event_type, normalized, "SENT", route, f"req_id={data.get('request_id', '')}")
+                    logger.info("[SMS SENT] to=%s route=q event=%s ref=%s len=%d req_id=%s", masked, event_type, emergency_id, len(message), data.get("request_id"))
+                    self._record_log(db, emergency_id, event_type, normalized, "SENT", "q", f"req_id={data.get('request_id', '')}")
                     return {
                         "success": True,
                         "provider": "FAST2SMS",
-                        "route": route,
+                        "route": "q",
                         "phone": normalized,
                         "request_id": data.get("request_id"),
                         "status": "SENT",
                     }
 
-                logger.warning("[SMS FAILED] to=%s route=%s http=%s msg=%s", masked, route, response.status_code, gateway_msg)
-                self._record_log(db, emergency_id, event_type, normalized, "FAILED", route, gateway_msg)
+                logger.warning("[SMS FAILED] to=%s route=q http=%s msg=%s", masked, response.status_code, gateway_msg)
+                self._record_log(db, emergency_id, event_type, normalized, "FAILED", "q", gateway_msg)
                 return {
                     "success": False,
                     "provider": "FAST2SMS",
-                    "route": route,
+                    "route": "q",
                     "error": gateway_msg or f"Fast2SMS HTTP {response.status_code}",
                     "status": "FAILED",
                 }
         except Exception as e:
             err_msg = str(e)
-            logger.warning("[SMS EXCEPTION] to=%s route=%s err=%s", masked, route, err_msg)
-            self._record_log(db, emergency_id, event_type, normalized, "FAILED", route, err_msg)
+            logger.warning("[SMS EXCEPTION] to=%s route=q err=%s", masked, err_msg)
+            self._record_log(db, emergency_id, event_type, normalized, "FAILED", "q", err_msg)
             return {
                 "success": False,
                 "provider": "FAST2SMS",
-                "route": route,
+                "route": "q",
                 "error": err_msg,
                 "status": "EXCEPTION",
             }
@@ -349,13 +278,12 @@ class Fast2SmsService:
             logger.info("[SMS DEDUP] Skipping duplicate %s SMS for %s", ev, emergency_id)
             return {"success": True, "status": "SKIPPED_DUPLICATE"}
 
-        text, vars_val = self.build_short_message(ev, emergency_id, ambulance_code)
+        text = self.build_short_message(ev, emergency_id, ambulance_code)
         return await self.send_sms(
             phone=contact_number,
             message=text,
             event_type=ev,
             emergency_id=emergency_id,
-            variables_values=vars_val,
             db=None,
         )
 

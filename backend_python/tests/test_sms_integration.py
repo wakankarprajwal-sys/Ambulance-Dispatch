@@ -2,7 +2,6 @@ import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from app.core.config import settings
 from app.services.sms_service import Fast2SmsService
-from app.models.entities import SmsNotification
 
 
 def test_indian_phone_validation():
@@ -18,49 +17,21 @@ def test_indian_phone_validation():
 
 def test_short_messages_fit_single_segment():
     for ev in ("BOOKED", "ASSIGNED", "DISPATCHED", "ARRIVED"):
-        text, vars_val = Fast2SmsService.build_short_message(ev, "EMS-12345-ABC", "AMB-001")
+        text = Fast2SmsService.build_short_message(ev, "EMS-12345-ABC", "AMB-001")
         assert len(text) <= 160, f"{ev} message exceeded 160 chars: {len(text)}"
         assert "EMS-12345-ABC" in text
-        assert "|" in vars_val
 
 
 @pytest.mark.asyncio
-async def test_dlt_missing_credentials_never_falls_back_to_quick_sms(monkeypatch):
+async def test_quick_sms_payload_without_dlt(monkeypatch):
     monkeypatch.setattr(settings, "SMS_ENABLED", True)
     monkeypatch.setattr(settings, "SMS_PROVIDER", "FAST2SMS")
     monkeypatch.setattr(settings, "FAST2SMS_API_KEY", "dummy-key")
-    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "dlt")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_SENDER_ID", None)
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_TEMPLATE_BOOKED", None)
-
-    svc = Fast2SmsService()
-    with patch("httpx.AsyncClient") as mock_client:
-        res = await svc.send_sms(
-            phone="9876543210",
-            message="Sanjivani: Booking EMS-1 confirmed.",
-            event_type="BOOKED",
-            emergency_id="EMS-1",
-            variables_values="EMS-1|AWAITING_DISPATCH",
-        )
-        mock_client.assert_not_called()
-    assert res["success"] is False
-    assert res["status"] == "SKIPPED_DLT_UNCONFIGURED"
-    assert res["route"] == "dlt"
-
-
-@pytest.mark.asyncio
-async def test_dlt_payload_when_configured(monkeypatch):
-    monkeypatch.setattr(settings, "SMS_ENABLED", True)
-    monkeypatch.setattr(settings, "SMS_PROVIDER", "FAST2SMS")
-    monkeypatch.setattr(settings, "FAST2SMS_API_KEY", "dummy-key")
-    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "dlt")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_SENDER_ID", "SNJVNI")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_ENTITY_ID", "110100001234")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_TEMPLATE_ASSIGNED", "154321")
+    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "q")
 
     mock_resp = MagicMock()
     mock_resp.status_code = 200
-    mock_resp.json.return_value = {"return": True, "request_id": "dlt-req-99"}
+    mock_resp.json.return_value = {"return": True, "request_id": "quick-req-99"}
 
     mock_post = AsyncMock(return_value=mock_resp)
     mock_async_client = MagicMock()
@@ -71,22 +42,40 @@ async def test_dlt_payload_when_configured(monkeypatch):
     with patch("httpx.AsyncClient", return_value=mock_async_client):
         res = await svc.send_sms(
             phone="+919876543210",
-            message="ignored-for-dlt",
+            message="Sanjivani: AMB-001 assigned for EMS-2. Crew preparing dispatch.",
             event_type="ASSIGNED",
             emergency_id="EMS-2",
-            variables_values="EMS-2|AMB-001|ASSIGNED",
         )
 
     assert res["success"] is True
     assert res["status"] == "SENT"
-    assert res["route"] == "dlt"
+    assert res["route"] == "q"
     sent_json = mock_post.call_args.kwargs["json"]
-    assert sent_json["route"] == "dlt"
-    assert sent_json["sender_id"] == "SNJVNI"
-    assert sent_json["message"] == "154321"
-    assert sent_json["variables_values"] == "EMS-2|AMB-001|ASSIGNED"
+    assert sent_json["route"] == "q"
     assert sent_json["numbers"] == "9876543210"
-    assert sent_json["entity_id"] == "110100001234"
+    assert "sender_id" not in sent_json
+    assert "entity_id" not in sent_json
+    assert "variables_values" not in sent_json
+
+
+@pytest.mark.asyncio
+async def test_non_q_route_does_not_silently_switch(monkeypatch):
+    monkeypatch.setattr(settings, "SMS_ENABLED", True)
+    monkeypatch.setattr(settings, "SMS_PROVIDER", "FAST2SMS")
+    monkeypatch.setattr(settings, "FAST2SMS_API_KEY", "dummy-key")
+    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "dlt")
+
+    svc = Fast2SmsService()
+    with patch("httpx.AsyncClient") as mock_client:
+        res = await svc.send_sms(
+            phone="9876543210",
+            message="Sanjivani: Booking EMS-1 confirmed.",
+            event_type="BOOKED",
+            emergency_id="EMS-1",
+        )
+        mock_client.assert_not_called()
+    assert res["success"] is False
+    assert res["status"] == "INVALID_ROUTE"
 
 
 @pytest.mark.asyncio
@@ -108,9 +97,7 @@ async def test_network_error_does_not_raise(monkeypatch):
     monkeypatch.setattr(settings, "SMS_ENABLED", True)
     monkeypatch.setattr(settings, "SMS_PROVIDER", "FAST2SMS")
     monkeypatch.setattr(settings, "FAST2SMS_API_KEY", "dummy-key")
-    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "dlt")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_SENDER_ID", "SNJVNI")
-    monkeypatch.setattr(settings, "FAST2SMS_DLT_TEMPLATE_BOOKED", "154320")
+    monkeypatch.setattr(settings, "FAST2SMS_ROUTE", "q")
 
     mock_post = AsyncMock(side_effect=RuntimeError("Network timeout"))
     mock_async_client = MagicMock()
@@ -124,7 +111,6 @@ async def test_network_error_does_not_raise(monkeypatch):
             message="Sanjivani: Booking EMS-4 confirmed.",
             event_type="BOOKED",
             emergency_id="EMS-4",
-            variables_values="EMS-4|AWAITING_DISPATCH",
         )
     assert res["success"] is False
     assert res["status"] == "EXCEPTION"

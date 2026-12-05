@@ -93,7 +93,7 @@ async def dismiss_incoming_call(call_id: str, request: Request, user: dict = Dep
 
 @router.get("/helpline/config")
 def get_helpline_config():
-    dlt_info = sms_service.get_dlt_status()
+    sms_info = sms_service.get_status()
     return {
         "success": True,
         "message": "Helpline active",
@@ -103,18 +103,18 @@ def get_helpline_config():
             "region": "Pune Metropolitan Area",
             "service": "Sanjivani Emergency Dispatch",
             "sms_active": sms_service.enabled and sms_service.provider != "MOCK" and bool(sms_service.api_key),
-            **dlt_info,
+            **sms_info,
         }
     }
 
 
 @router.get("/sms/status")
 def get_sms_status(user: dict = Depends(require_staff)):
-    """Returns safe SMS & DLT configuration status (never exposes API keys)."""
+    """Returns safe SMS configuration status (never exposes API keys)."""
     return {
         "success": True,
         "message": "SMS configuration status",
-        "data": sms_service.get_dlt_status(),
+        "data": sms_service.get_status(),
     }
 
 @router.post("/helpline/simulate-call")

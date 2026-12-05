@@ -28,18 +28,11 @@ class Settings(BaseSettings):
         "*"
     ]
     
-    # Fast2SMS Integration (DLT by default; never silently falls back to Quick SMS)
+    # Fast2SMS Integration (Explicit Quick SMS route 'q' — no DLT attempts or silent route switching)
     SMS_ENABLED: bool = Field(default=True, env="SMS_ENABLED")
     SMS_PROVIDER: str = Field(default="MOCK", env="SMS_PROVIDER")  # MOCK | FAST2SMS
     FAST2SMS_API_KEY: Optional[str] = Field(default=None, env="FAST2SMS_API_KEY")
-    FAST2SMS_ROUTE: str = Field(default="dlt", env="FAST2SMS_ROUTE")  # dlt (₹0.25/SMS) | q (Quick SMS, explicit only)
-    FAST2SMS_DLT_ENTITY_ID: Optional[str] = Field(default=None, env="FAST2SMS_DLT_ENTITY_ID")
-    FAST2SMS_DLT_SENDER_ID: Optional[str] = Field(default=None, env="FAST2SMS_DLT_SENDER_ID")
-    FAST2SMS_DLT_TEMPLATE_BOOKED: Optional[str] = Field(default=None, env="FAST2SMS_DLT_TEMPLATE_BOOKED")
-    FAST2SMS_DLT_TEMPLATE_ASSIGNED: Optional[str] = Field(default=None, env="FAST2SMS_DLT_TEMPLATE_ASSIGNED")
-    FAST2SMS_DLT_TEMPLATE_DISPATCHED: Optional[str] = Field(default=None, env="FAST2SMS_DLT_TEMPLATE_DISPATCHED")
-    FAST2SMS_DLT_TEMPLATE_ARRIVED: Optional[str] = Field(default=None, env="FAST2SMS_DLT_TEMPLATE_ARRIVED")
-    FAST2SMS_DLT_TEMPLATE_LOCATION: Optional[str] = Field(default=None, env="FAST2SMS_DLT_TEMPLATE_LOCATION")
+    FAST2SMS_ROUTE: str = Field(default="q", env="FAST2SMS_ROUTE")
     
     # Google Maps
     GOOGLE_MAPS_API_KEY: Optional[str] = Field(default=None, env="GOOGLE_MAPS_API_KEY")
