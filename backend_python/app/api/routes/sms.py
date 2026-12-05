@@ -207,8 +207,11 @@ def validate_location_token(
         "success": True,
         "message": "Token valid",
         "data": {
+            "valid": True,
+            "alreadySubmitted": lr.status == "RECEIVED",
             "request_id": lr.request_id,
             "phone": lr.recipient_phone,
+            "normalizedPhone": lr.recipient_phone,
             "emergency_id": lr.emergency_id
         }
     }

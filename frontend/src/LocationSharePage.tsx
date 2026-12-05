@@ -36,7 +36,7 @@ export const LocationSharePage: React.FC = () => {
     const validateToken = async () => {
       try {
         const res = await api.validateLocationToken(token);
-        if (res.valid) {
+        if (res.valid || res.success) {
           setValidInfo(res);
           if (res.alreadySubmitted) {
             setSuccessData({ message: res.message || 'Location already submitted.' });
