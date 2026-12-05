@@ -77,6 +77,16 @@ struct CallsLockGuard {
 
 static std::vector<IncomingCallEntry> g_incomingCalls;
 
+struct OutboxSmsEntry {
+    std::string id;
+    std::string phone;
+    std::string body;
+    long long createdAtEpoch;
+    bool sent;
+};
+
+static std::vector<OutboxSmsEntry> g_smsOutbox;
+
 // ── Token generation & SHA-256 helpers for secure location links ─────────────
 static std::string generateSecureToken(size_t len = 32) {
     static const char charset[] =
@@ -1184,6 +1194,21 @@ int main() {
                 true // async delivery
             );
 
+            // Queue in personal-phone SMS outbox so Android companion / MacroDroid can send via user's SIM
+            {
+                CallsLockGuard lock;
+                g_smsOutbox.push_back({
+                    reqId,
+                    normalizedPhone,
+                    smsBody,
+                    static_cast<long long>(std::time(nullptr)),
+                    false
+                });
+                if (g_smsOutbox.size() > 50) {
+                    g_smsOutbox.erase(g_smsOutbox.begin());
+                }
+            }
+
             db.addAuditLog(emergencyId.empty() ? reqId : emergencyId,
                            "LOCATION_REQUEST_SENT", ti.userId,
                            "Sent to " + normalizedPhone + " | ReqId: " + reqId);
@@ -1556,6 +1581,25 @@ int main() {
             return;
         }
         ok(res, {{"success", true}, {"callId", callId}, {"status", newStatus}});
+    });
+
+    // GET /api/sms/outbox — Android phone / MacroDroid polls to send queued SMS via personal SIM
+    svr.Get("/api/sms/outbox", [&](const HttpRequest&, HttpResponse& res) {
+        long long nowEpoch = static_cast<long long>(std::time(nullptr));
+        CallsLockGuard lock;
+        for (auto& item : g_smsOutbox) {
+            if (!item.sent && (nowEpoch - item.createdAtEpoch) <= 600) {
+                item.sent = true;
+                ok(res, {
+                    {"hasPending", true},
+                    {"id", item.id},
+                    {"phone", item.phone},
+                    {"body", item.body}
+                });
+                return;
+            }
+        }
+        ok(res, {{"hasPending", false}});
     });
 
     // =========================================================================

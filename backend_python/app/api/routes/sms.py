@@ -16,6 +16,7 @@ router = APIRouter(tags=["Helpline & SMS Location Sharing"])
 
 _incoming_calls_lock = Lock()
 _incoming_calls: list[dict] = []
+_sms_outbox: list[dict] = []
 
 
 @router.post("/calls/incoming")
@@ -91,6 +92,22 @@ async def dismiss_incoming_call(call_id: str, request: Request, user: dict = Dep
                 return {"success": True, "callId": call_id, "status": new_status}
     raise HTTPException(status_code=404, detail="Call not found")
 
+
+@router.get("/sms/outbox")
+def poll_sms_outbox():
+    now_epoch = int(time.time())
+    with _incoming_calls_lock:
+        for item in _sms_outbox:
+            if not item["sent"] and (now_epoch - item["createdAtEpoch"]) <= 600:
+                item["sent"] = True
+                return {
+                    "hasPending": True,
+                    "id": item["id"],
+                    "phone": item["phone"],
+                    "body": item["body"],
+                }
+    return {"hasPending": False}
+
 @router.get("/helpline/config")
 def get_helpline_config():
     return {
@@ -150,6 +167,17 @@ async def create_location_request(
     sms_body = f"[ResQGrid Emergency] Immediate assistance: Please tap to transmit your precise GPS coordinates to the dispatch center: {share_url}"
     
     sms_result = await sms_service.send_sms(phone, sms_body)
+
+    with _incoming_calls_lock:
+        _sms_outbox.append({
+            "id": req_uuid,
+            "phone": phone,
+            "body": sms_body,
+            "createdAtEpoch": int(time.time()),
+            "sent": False,
+        })
+        if len(_sms_outbox) > 50:
+            _sms_outbox.pop(0)
 
     return {
         "success": True,
