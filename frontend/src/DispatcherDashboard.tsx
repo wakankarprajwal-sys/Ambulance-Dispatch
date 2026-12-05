@@ -726,11 +726,19 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         if (shareUrl) {
           setLastCreatedShareUrl(shareUrl);
         }
-        toast({
-          type: 'success',
-          title: 'Location Link Dispatched',
-          message: `SMS link sent to ${normPhone}. Valid for 15 minutes.`,
-        });
+        if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
+          toast({
+            type: 'info',
+            title: 'Link Generated (SMS Gateway Note)',
+            message: `Link ready to share. Fast2SMS returned: ${res.sms_error || 'Delivery failed'}`,
+          });
+        } else {
+          toast({
+            type: 'success',
+            title: 'Location Link Dispatched',
+            message: `SMS link sent to ${normPhone}. Valid for 15 minutes.`,
+          });
+        }
 
         logActivity('ASSIGN', `Sent live location request SMS to ${normPhone} (${res.requestId || res.request_id || ''})`);
         setLocPhoneInput('');
@@ -758,11 +766,19 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         setLocPhoneInput(targetPhone);
         await api.dismissIncomingCall(token, call.callId, 'SMS_SENT').catch(() => {});
         setLiveRingingCall(null);
-        toast({
-          type: 'success',
-          title: 'SMS Sent to Caller',
-          message: `Location SMS dispatched to ${res.normalizedPhone || targetPhone}.`,
-        });
+        if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
+          toast({
+            type: 'info',
+            title: 'Link Generated (SMS Gateway Note)',
+            message: `Fast2SMS returned: ${res.sms_error || 'Delivery failed'}. Share link shown below.`,
+          });
+        } else {
+          toast({
+            type: 'success',
+            title: 'SMS Sent to Caller',
+            message: `Location SMS dispatched to ${res.normalizedPhone || targetPhone}.`,
+          });
+        }
         logActivity('ASSIGN', `1-click SMS sent to ringing caller ${res.normalizedPhone || targetPhone}`);
         await refreshData(true);
       } else {

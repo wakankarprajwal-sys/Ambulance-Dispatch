@@ -38,16 +38,14 @@ class Fast2SmsService:
                 "status": "SENT_MOCK"
             }
 
-        # Live Fast2SMS REST API call via HTTPX
+        # Live Fast2SMS REST API call via HTTPX (Quick SMS route 'q' requires no DLT)
         headers = {
             "authorization": self.api_key,
             "Content-Type": "application/json"
         }
         payload = {
-            "route": "v3",
-            "sender_id": "TXTIND",
+            "route": "q",
             "message": message,
-            "language": "english",
             "flash": 0,
             "numbers": normalized
         }
