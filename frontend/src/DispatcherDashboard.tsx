@@ -157,7 +157,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [isSendingLocReq, setIsSendingLocReq] = useState(false);
   const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
   const [lastCreatedShareUrl, setLastCreatedShareUrl] = useState<string | null>(null);
-  const [lastSmsTargetPhone, setLastSmsTargetPhone] = useState<string>('');
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Add dummy ambulance state
@@ -722,17 +721,18 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       const res = await api.sendLocationRequest(token, raw, eid);
 
       if (res.success) {
-        if (res.shareUrl) {
-          setLastCreatedShareUrl(res.shareUrl);
+        const shareUrl = res.shareUrl || res.share_url;
+        const normPhone = res.normalizedPhone || raw;
+        if (shareUrl) {
+          setLastCreatedShareUrl(shareUrl);
         }
-        setLastSmsTargetPhone(res.normalizedPhone || raw);
         toast({
           type: 'success',
           title: 'Location Link Dispatched',
-          message: `SMS link sent to ${res.normalizedPhone}. Valid for 15 minutes.`,
+          message: `SMS link sent to ${normPhone}. Valid for 15 minutes.`,
         });
 
-        logActivity('ASSIGN', `Sent live location request SMS to ${res.normalizedPhone} (${res.requestId})`);
+        logActivity('ASSIGN', `Sent live location request SMS to ${normPhone} (${res.requestId || res.request_id || ''})`);
         setLocPhoneInput('');
         await refreshData(true);
       } else {
@@ -753,8 +753,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       const eid = selectedEmergency?.emergency_id || '';
       const res = await api.sendLocationRequest(token, targetPhone, eid);
       if (res.success) {
-        if (res.shareUrl) setLastCreatedShareUrl(res.shareUrl);
-        setLastSmsTargetPhone(res.normalizedPhone || targetPhone);
+        const shareUrl = res.shareUrl || res.share_url;
+        if (shareUrl) setLastCreatedShareUrl(shareUrl);
         setLocPhoneInput(targetPhone);
         await api.dismissIncomingCall(token, call.callId, 'SMS_SENT').catch(() => {});
         setLiveRingingCall(null);
@@ -2390,15 +2390,6 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                           {copiedLink ? <Check className="w-3 h-3 text-ops-teal" /> : <Copy className="w-3 h-3" />}
                           {copiedLink ? 'Copied!' : 'Copy Link'}
                         </button>
-                        <a
-                          href={`sms:${lastSmsTargetPhone || ''}?body=${encodeURIComponent(
-                            `Emergency Services (Sanjivani Pune) requests your location. Tap to share: ${lastCreatedShareUrl}`
-                          )}`}
-                          className="bg-emerald-600 hover:bg-emerald-500 text-white py-1 px-2 text-[10px] font-mono font-bold uppercase flex items-center justify-center gap-1 transition"
-                          title="Open your phone / Windows Phone Link SMS app to send from your personal number"
-                        >
-                          <Send className="w-3 h-3" /> Send SMS
-                        </a>
                         <a
                           href={lastCreatedShareUrl}
                           target="_blank"

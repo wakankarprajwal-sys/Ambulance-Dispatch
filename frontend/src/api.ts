@@ -84,7 +84,17 @@ async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs
       throw error;
     }
 
-    return await response.json();
+    const payload = await response.json();
+    // Unwrap Python FastAPI { success, message, data } envelope while preserving .success and .data
+    if (payload && typeof payload === 'object' && !Array.isArray(payload) && 'success' in payload && 'data' in payload) {
+      if (Array.isArray(payload.data)) {
+        return payload.data;
+      }
+      if (payload.data && typeof payload.data === 'object') {
+        return { success: payload.success, message: payload.message, ...payload.data, data: payload.data };
+      }
+    }
+    return payload;
   } catch (err: any) {
     clearTimeout(id);
     if (err.name === 'AbortError') {
