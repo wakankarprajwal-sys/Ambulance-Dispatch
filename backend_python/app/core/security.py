@@ -21,10 +21,16 @@ def djb2_hash(password: str) -> str:
 
 def verify_password(plain_password: str, stored_hash: str) -> bool:
     """
-    Verifies passwords against C++ DJB2 demo hashes and SHA256 fallback.
+    Verifies passwords against C++ DJB2 demo hashes (both hex and decimal length formats) and SHA256 fallback.
     """
     if stored_hash.startswith("DEMOHASH:"):
-        return djb2_hash(plain_password) == stored_hash
+        hash_val = 5381
+        for char in plain_password:
+            hash_val = (((hash_val << 5) + hash_val) + ord(char)) & 0xFFFFFFFF
+        hex_fmt = f"DEMOHASH:{hash_val:08x}:{len(plain_password):x}"
+        dec_fmt = f"DEMOHASH:{hash_val:x}:{len(plain_password)}"
+        dec_pad_fmt = f"DEMOHASH:{hash_val:08x}:{len(plain_password)}"
+        return stored_hash in (hex_fmt, dec_fmt, dec_pad_fmt)
     # Standard SHA256 fallback
     return hashlib.sha256(plain_password.encode()).hexdigest() == stored_hash
 

@@ -4,8 +4,12 @@ Idempotently seeds Staff, 70 Drivers, 70 Ambulances, 10 Hospitals, Facilities.
 Matches C++ Seeder.cpp and frontend ambulanceSimulation.ts fleet layout exactly.
 """
 
-from .database import Database
-from .auth import AuthService
+try:
+    from .database import Database
+    from .auth import AuthService
+except ImportError:
+    from database import Database
+    from auth import AuthService
 
 HUBS = [
     {"name": "KEM Hospital, Rasta Peth",           "lat": 18.5179, "lng": 73.8553},
@@ -229,4 +233,7 @@ def seed_fleet_expansion(db: Database):
         aid = db.create_ambulance(amb_code, veh_num, "BLS", lat, lng, node, "Under Maintenance")
         if aid > 0:
             db.update_ambulance_status(amb_code, "MAINTENANCE")
-            db.execute("INSERT INTO maintenance_records (ambulance_id, status, description) VALUES (?, 'IN_PROGRESS', 'Scheduled Fleet Servicing');", (aid,))
+            try:
+                db.execute("INSERT INTO maintenance_records (ambulance_id, description) VALUES (?, 'Scheduled Fleet Servicing');", (aid,))
+            except Exception:
+                pass
