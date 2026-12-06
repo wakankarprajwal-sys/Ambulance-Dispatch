@@ -152,8 +152,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Live Location Request state (SMS-based — temporarily hidden until re-enabled)
-  const SMS_FEATURE_ENABLED = false;
+  // Live Location Request state (UI active; backend SMS_ENABLED=False generates link without charging SMS)
+  const SMS_FEATURE_ENABLED = true;
   const [locPhoneInput, setLocPhoneInput] = useState('');
   const [isSendingLocReq, setIsSendingLocReq] = useState(false);
   const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
@@ -727,7 +727,13 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         if (shareUrl) {
           setLastCreatedShareUrl(shareUrl);
         }
-        if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
+        if (res.sms_status === 'DISABLED' || res.sms_status === 'SENT_MOCK') {
+          toast({
+            type: 'success',
+            title: 'Location Link Ready',
+            message: `Link generated for ${normPhone} (SMS sending paused — copy link below).`,
+          });
+        } else if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
           toast({
             type: 'info',
             title: 'Link Generated (SMS Gateway Note)',
@@ -767,7 +773,13 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
         setLocPhoneInput(targetPhone);
         await api.dismissIncomingCall(token, call.callId, 'SMS_SENT').catch(() => {});
         setLiveRingingCall(null);
-        if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
+        if (res.sms_status === 'DISABLED' || res.sms_status === 'SENT_MOCK') {
+          toast({
+            type: 'success',
+            title: 'Location Link Ready',
+            message: `Link generated for ${res.normalizedPhone || targetPhone} (SMS paused — copy link below).`,
+          });
+        } else if (res.sms_status === 'FAILED' || res.sms_status === 'EXCEPTION') {
           toast({
             type: 'info',
             title: 'Link Generated (SMS Gateway Note)',
