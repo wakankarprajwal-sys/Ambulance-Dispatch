@@ -28,8 +28,8 @@ class Settings(BaseSettings):
         "*"
     ]
     
-    # Fast2SMS Integration (Explicit Quick SMS route 'q' — no DLT attempts or silent route switching)
-    SMS_ENABLED: bool = Field(default=True, env="SMS_ENABLED")
+    # Fast2SMS Integration (Paused via SMS_ENABLED=False until re-enabled)
+    SMS_ENABLED: bool = Field(default=False, env="SMS_ENABLED")
     SMS_PROVIDER: str = Field(default="MOCK", env="SMS_PROVIDER")  # MOCK | FAST2SMS
     FAST2SMS_API_KEY: Optional[str] = Field(default=None, env="FAST2SMS_API_KEY")
     FAST2SMS_ROUTE: str = Field(default="q", env="FAST2SMS_ROUTE")

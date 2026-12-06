@@ -152,7 +152,8 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Live Location Request state (SMS-based)
+  // Live Location Request state (SMS-based — temporarily hidden until re-enabled)
+  const SMS_FEATURE_ENABLED = false;
   const [locPhoneInput, setLocPhoneInput] = useState('');
   const [isSendingLocReq, setIsSendingLocReq] = useState(false);
   const [recentLocRequests, setRecentLocRequests] = useState<any[]>([]);
@@ -226,7 +227,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   // Poll for live incoming ringing calls every 3 seconds
   useEffect(() => {
-    if (!token) return;
+    if (!SMS_FEATURE_ENABLED || !token) return;
     let active = true;
     const pollCalls = async () => {
       try {
@@ -1025,7 +1026,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       </header>
 
       {/* Live Incoming Phone Ring Banner (from /api/calls/incoming webhook or Test Ring) */}
-      {liveRingingCall && (
+      {SMS_FEATURE_ENABLED && liveRingingCall && (
         <div className="bg-emerald-950/95 border-b-2 border-emerald-500 text-emerald-100 px-4 py-2.5 flex flex-wrap justify-between items-center gap-3 text-xs font-mono shadow-lg animate-in fade-in duration-150">
           <div className="flex items-center gap-3">
             <span className="h-8 w-8 rounded-full bg-emerald-500/20 border border-emerald-400 flex items-center justify-center text-emerald-300 animate-bounce">
@@ -2321,6 +2322,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                 </div>
 
                 {/* ── REQUEST LIVE LOCATION CARD ───────────────────────────── */}
+                {SMS_FEATURE_ENABLED && (
                 <div className="w-full ops-panel-subtle p-2.5 text-left text-xs space-y-2.5 border border-resq-700">
                   {/* Header */}
                   <div className="font-mono font-bold text-[10px] uppercase text-resq-300 tracking-wider flex items-center justify-between pb-1 border-b border-resq-800">
@@ -2484,6 +2486,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                     </div>
                   )}
                 </div>
+                )}
                 {/* ────────────────────────────────────────────────────────── */}
               </div>
             )}
