@@ -105,6 +105,33 @@ export const App: React.FC = () => {
     detectActiveRoute()
   );
 
+  const [patientAuth, setPatientAuth] = useState<{ token: string; user: any } | null>(() => {
+    try {
+      const saved = localStorage.getItem('sanjivani_patient_auth');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const handlePatientLoginSuccess = (auth: { token: string; user: any }) => {
+    setPatientAuth(auth);
+    try {
+      localStorage.setItem('sanjivani_patient_auth', JSON.stringify(auth));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handlePatientLogout = () => {
+    setPatientAuth(null);
+    try {
+      localStorage.removeItem('sanjivani_patient_auth');
+    } catch {
+      // ignore storage errors
+    }
+  };
+
   useEffect(() => {
     const onPopState = () => setActiveRoute(detectActiveRoute());
     window.addEventListener('popstate', onPopState);
@@ -128,11 +155,23 @@ export const App: React.FC = () => {
     );
   }
 
-  // If opening Patient portal, render the Sanjivani Patient Portal directly
+  // If opening Patient portal, require patient sign-in to prevent SOS abuse
   if (activeRoute === 'patient') {
     return (
       <AppErrorBoundary>
-        <PatientPortal onNavigateRoute={navigateToRoute} />
+        {patientAuth ? (
+          <PatientPortal
+            token={patientAuth.token}
+            patientUser={patientAuth.user}
+            onPatientLogout={handlePatientLogout}
+            onNavigateRoute={navigateToRoute}
+          />
+        ) : (
+          <PatientAuthScreen
+            onSuccess={handlePatientLoginSuccess}
+            onNavigateRoute={navigateToRoute}
+          />
+        )}
       </AppErrorBoundary>
     );
   }
@@ -397,6 +436,195 @@ function AuthScreen({
             </span>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+function PatientAuthScreen({
+  onSuccess,
+  onNavigateRoute,
+}: {
+  onSuccess: (auth: { token: string; user: any }) => void;
+  onNavigateRoute: (route: 'patient' | 'dispatcher' | 'driver') => void;
+}) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [phone, setPhone] = useState('9876543210');
+  const [fullName, setFullName] = useState('');
+  const [password, setPassword] = useState('patient123');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res =
+        mode === 'login'
+          ? await api.loginPatient({ phone, password })
+          : await api.registerPatient({ phone, full_name: fullName, password });
+      if (res?.token) {
+        onSuccess({ token: res.token, user: res });
+      } else {
+        setError(res?.message || 'Authentication failed');
+      }
+    } catch (err: any) {
+      setError(err?.payload?.detail || err?.message || 'Unable to authenticate');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-[#070a10] text-slate-900 dark:text-slate-100 flex flex-col transition-colors duration-200">
+      <header className="border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0a0f19]/95 backdrop-blur-md px-4 sm:px-6 py-3 flex items-center justify-between">
+        <div className="flex items-center gap-2.5 font-extrabold text-xl tracking-tight text-slate-900 dark:text-white">
+          <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-[#E53935] to-rose-600 flex items-center justify-center text-white shadow-md shadow-rose-600/30">
+            <Siren className="h-5 w-5 animate-pulse" />
+          </div>
+          <span>
+            संजीवनी <span className="text-xs font-bold tracking-widest text-[#E53935] ml-1">SANJIVANI</span>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
+            {(['patient', 'dispatcher', 'driver'] as const).map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => onNavigateRoute(r)}
+                className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
+                  r === 'patient'
+                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : 'Driver'}
+              </button>
+            ))}
+          </nav>
+          <ThemeToggle variant="pill" />
+        </div>
+      </header>
+
+      <div className="flex-1 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white dark:bg-[#0e1420] border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-xl space-y-6">
+          <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-bold mb-3">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E53935] animate-ping" />
+              <span>Verified Citizen Access</span>
+            </div>
+            <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+              {mode === 'login' ? 'Patient Sign-in' : 'Create Patient Account'}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+              Sign in with your verified mobile number to prevent false SOS alerts and enable live ambulance tracking.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 rounded-xl bg-slate-100 dark:bg-slate-900 p-1 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(''); }}
+              className={`py-2 rounded-lg transition cursor-pointer ${
+                mode === 'login'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                setError('');
+                if (phone === '9876543210') setPhone('');
+                if (password === 'patient123') setPassword('');
+              }}
+              className={`py-2 rounded-lg transition cursor-pointer ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              Register
+            </button>
+          </div>
+
+          {error && (
+            <div className="text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 p-3 rounded-xl font-medium">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'register' && (
+              <div>
+                <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="e.g. Aarav Sharma"
+                  className="w-full h-12 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 transition"
+                  required
+                />
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                Mobile Number
+              </label>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="10-digit mobile number"
+                className="w-full h-12 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 font-mono transition"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                Password
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'register' ? 'Minimum 6 characters' : 'Enter password'}
+                className="w-full h-12 px-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 font-mono transition"
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full touch-target-emergency h-12 rounded-xl bg-[#E53935] hover:bg-[#D32F2F] disabled:opacity-60 text-white font-bold text-sm tracking-wide uppercase transition shadow-md shadow-rose-600/25 mt-2 cursor-pointer"
+            >
+              {loading ? 'Please wait...' : mode === 'login' ? 'Access Patient SOS' : 'Register & Continue'}
+            </button>
+
+            {mode === 'login' && (
+              <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 font-mono flex justify-between">
+                <span>
+                  Demo Mobile: <strong className="text-slate-800 dark:text-slate-200">9876543210</strong>
+                </span>
+                <span>
+                  Pass: <strong className="text-slate-800 dark:text-slate-200">patient123</strong>
+                </span>
+              </div>
+            )}
+          </form>
+        </div>
       </div>
     </div>
   );

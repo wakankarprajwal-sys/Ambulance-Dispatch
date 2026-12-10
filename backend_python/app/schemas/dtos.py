@@ -16,6 +16,15 @@ class DriverLoginRequest(BaseModel):
     username: str
     password: str
 
+class PatientRegisterRequest(BaseModel):
+    phone: str
+    full_name: str
+    password: str
+
+class PatientLoginRequest(BaseModel):
+    phone: str
+    password: str
+
 # ── Emergency Schemas ────────────────────────────────────────────────────────
 class CreateEmergencyRequest(BaseModel):
     caller_name: Optional[str] = "Unknown Caller"

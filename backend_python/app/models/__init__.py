@@ -1,5 +1,5 @@
 from .entities import (
-    StaffUser, DriverAccount, Driver, Ambulance,
+    StaffUser, PatientAccount, DriverAccount, Driver, Ambulance,
     Hospital, HospitalFacility, EmergencyRequest,
     Assignment, TripStatusHistory, MaintenanceRecord,
     EmergencyAuditLog, LocationRequest
@@ -7,6 +7,7 @@ from .entities import (
 
 __all__ = [
     "StaffUser",
+    "PatientAccount",
     "DriverAccount",
     "Driver",
     "Ambulance",

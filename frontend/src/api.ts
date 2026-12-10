@@ -112,10 +112,13 @@ export const api = {
   // Public
   getHealth: () => safeFetch('/health', {}, 4000),
 
-  createEmergency: (data: any) =>
+  createEmergency: (data: any, token?: string) =>
     safeFetch('/emergencies', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify(data),
     }),
 
@@ -123,6 +126,20 @@ export const api = {
     safeFetch(`/emergencies/${id}`),
 
   // Auth
+  loginPatient: (credentials: { phone: string; password: string }) =>
+    safeFetch('/auth/patient-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    }),
+
+  registerPatient: (data: { phone: string; full_name: string; password: string }) =>
+    safeFetch('/auth/patient-register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }),
+
   loginStaff: (credentials: any) =>
     safeFetch('/auth/login', {
       method: 'POST',

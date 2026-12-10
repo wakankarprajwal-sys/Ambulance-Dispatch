@@ -20,6 +20,16 @@ class StaffUser(Base):
     full_name = Column(String(100), default="")
     created_at = Column(String(30), default=now_iso)
 
+# ── Patient Account Model ─────────────────────────────────────────────────────
+class PatientAccount(Base):
+    __tablename__ = "patient_accounts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    phone = Column(String(20), unique=True, nullable=False, index=True)
+    full_name = Column(String(100), nullable=False)
+    password_hash = Column(String(255), nullable=False)
+    created_at = Column(String(30), default=now_iso)
+
 # ── Driver Account Model ──────────────────────────────────────────────────────
 class DriverAccount(Base):
     __tablename__ = "driver_accounts"

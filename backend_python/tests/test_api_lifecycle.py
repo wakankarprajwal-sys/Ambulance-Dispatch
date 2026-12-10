@@ -51,8 +51,25 @@ async def test_full_emergency_lifecycle():
         token = login_res.json()["data"]["token"]
         headers = {"Authorization": f"Bearer {token}"}
 
-        # 2. Patient creates Emergency SOS
-        create_res = await client.post("/api/emergencies", json={
+        # 2. Unauthenticated SOS is blocked (anti-abuse), Patient Login succeeds
+        unauth_res = await client.post("/api/emergencies", json={
+            "caller_name": "Anon Bot",
+            "contact_number": "9876543210",
+            "latitude": 18.5204,
+            "longitude": 73.8567,
+        })
+        assert unauth_res.status_code == 401
+
+        p_login = await client.post("/api/auth/patient-login", json={
+            "phone": "9876543210",
+            "password": "patient123"
+        })
+        assert p_login.status_code == 200
+        p_token = p_login.json()["data"]["token"]
+        p_headers = {"Authorization": f"Bearer {p_token}"}
+
+        # Patient creates Emergency SOS with valid token
+        create_res = await client.post("/api/emergencies", headers=p_headers, json={
             "caller_name": "Test Patient SOS",
             "contact_number": "9876543210",
             "latitude": 18.5204,

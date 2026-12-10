@@ -29,6 +29,7 @@ def generate_emergency_id() -> str:
 def create_emergency(
     body: CreateEmergencyRequest,
     background_tasks: BackgroundTasks,
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     # Validate geographic service area
@@ -296,7 +297,7 @@ def cancel_emergency(
     req_id: str,
     body: CancelEmergencyRequest,
     background_tasks: BackgroundTasks,
-    user: dict = Depends(require_staff),
+    user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     e = db.query(EmergencyRequest).filter(
@@ -304,6 +305,15 @@ def cancel_emergency(
     ).first()
     if not e:
         raise HTTPException(status_code=404, detail="Emergency not found")
+
+    role = user.get("role")
+    if role not in ("STAFF", "DISPATCHER", "ADMIN"):
+        if role != "PATIENT":
+            raise HTTPException(status_code=403, detail="Forbidden — permission required")
+        user_phone = (user.get("phone") or "")[-10:]
+        req_phone = (e.contact_number or "")[-10:]
+        if user_phone and req_phone and user_phone != req_phone:
+            raise HTTPException(status_code=403, detail="Forbidden — you can only cancel your own emergency")
 
     e.status = "CANCELLED"
     e.cancellation_reason = body.reason
