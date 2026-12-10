@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from './api';
+import { api, getApiBaseUrl } from './api';
 import { PuneMap } from './PuneMap';
 import { computePuneHeatmapDemand } from './puneHeatmapEngine';
 import { useToast } from './ToastContext';
@@ -312,6 +312,31 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     return () => clearInterval(interval);
   }, [filter]);
 
+  const refreshDataRef = useRef<() => void>(() => {});
+  refreshDataRef.current = () => {
+    void refreshData(true);
+  };
+
+  // Real-time WebSocket listener for instant CAD sync (new emergencies, assignments, driver GPS)
+  useEffect(() => {
+    if (!token) return;
+    let ws: WebSocket | null = null;
+    try {
+      const wsBase = getApiBaseUrl().replace(/\/api$/, '').replace(/^http/, 'ws');
+      ws = new WebSocket(`${wsBase}/ws/dispatcher`);
+      ws.onmessage = () => {
+        refreshDataRef.current();
+      };
+    } catch {
+      // Polling remains active as fallback if WebSocket is unavailable
+    }
+    return () => {
+      if (ws && ws.readyState <= WebSocket.OPEN) {
+        ws.close();
+      }
+    };
+  }, [token]);
+
   // Handle request selection: smooth switch, clear previous route, recalculate with fastest road ETA
   const handleSelectEmergency = async (emg: any) => {
     // If clicking same emergency, do not re-trigger
@@ -416,13 +441,14 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     ...simFleet.map((sim) => {
       const serverMatch = ambulances.find((a: any) => a.ambulance_id === sim.ambulance_id);
       if (serverMatch) {
-        // If server DB marked this ambulance as ASSIGNED / BUSY, server status MUST take precedence!
-        const effectiveStatus = serverMatch.status !== 'AVAILABLE' ? serverMatch.status : sim.status;
+        // If server DB marked this ambulance as ASSIGNED / BUSY, server status & live GPS MUST take precedence!
+        const isAssignedOnServer = serverMatch.status !== 'AVAILABLE';
+        const effectiveStatus = isAssignedOnServer ? serverMatch.status : sim.status;
         return {
           ...sim,
           ...serverMatch,
-          current_lat: sim.current_lat,
-          current_lng: sim.current_lng,
+          current_lat: isAssignedOnServer ? (serverMatch.current_lat ?? sim.current_lat) : sim.current_lat,
+          current_lng: isAssignedOnServer ? (serverMatch.current_lng ?? sim.current_lng) : sim.current_lng,
           status: effectiveStatus,
         };
       }

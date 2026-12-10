@@ -5,10 +5,15 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.models.entities import EmergencyRequest, Assignment, Ambulance, Driver, TripStatusHistory, now_iso
+from app.models.entities import (
+    EmergencyRequest, Assignment, Ambulance, Driver, Hospital,
+    HospitalFacility, EmergencyAuditLog, TripStatusHistory, now_iso
+)
 from app.schemas.dtos import CreateEmergencyRequest, UpdateEmergencyStatusRequest, CancelEmergencyRequest
 from app.services.routing_service import routing_graph
 from app.services.sms_service import sms_service
+from app.services.assignment_service import AssignmentService
+from app.websocket.connection_manager import ws_manager
 from app.core.dependencies import require_staff, optional_user, get_current_user
 
 router = APIRouter(prefix="/emergencies", tags=["Emergencies"])
@@ -71,6 +76,17 @@ def create_emergency(
     )
     db.add(history)
     db.commit()
+
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "NEW_EMERGENCY",
+            "emergency_id": emergency.emergency_id,
+            "severity": emergency.severity,
+            "status": emergency.status,
+        },
+        "dispatcher",
+    )
 
     # Non-blocking automatic SMS notification for booking confirmation
     if emergency.contact_number:
@@ -168,10 +184,38 @@ def get_emergency(
         "status": e.status,
         "assigned_ambulance_id": e.assigned_ambulance_id,
         "assigned_hospital_id": e.assigned_hospital_id,
+        "ambulance_code": None,
+        "ambulance_type": None,
+        "amb_lat": None,
+        "amb_lng": None,
+        "driver_name": None,
+        "driver_phone": None,
+        "hospital_name": None,
+        "hospital_address": None,
+        "hospital_lat": None,
+        "hospital_lng": None,
+        "eta_minutes": e.assignment.eta_minutes if e.assignment else None,
         "created_at": e.created_at,
         "assigned_at": e.assigned_at,
         "completed_at": e.completed_at
     }
+    if e.assigned_ambulance_id:
+        amb = db.query(Ambulance).filter(Ambulance.id == e.assigned_ambulance_id).first()
+        if amb:
+            res["ambulance_code"] = amb.ambulance_id
+            res["ambulance_type"] = amb.type
+            res["amb_lat"] = amb.current_lat
+            res["amb_lng"] = amb.current_lng
+            if amb.driver:
+                res["driver_name"] = amb.driver.name
+                res["driver_phone"] = amb.driver.phone
+    if e.assigned_hospital_id:
+        hosp = db.query(Hospital).filter(Hospital.id == e.assigned_hospital_id).first()
+        if hosp:
+            res["hospital_name"] = hosp.name
+            res["hospital_address"] = hosp.address
+            res["hospital_lat"] = hosp.latitude
+            res["hospital_lng"] = hosp.longitude
     if user:
         res["contact_number"] = e.contact_number
     return {"success": True, "message": "Emergency found", "data": res}
@@ -202,6 +246,10 @@ def update_emergency_status(
                 if amb.driver:
                     amb.driver.status = "AVAILABLE"
                     amb.driver.total_trips += 1
+        if e.assigned_hospital_id:
+            AssignmentService.release_hospital_bed(
+                db, e.emergency_id, e.assigned_hospital_id, user.get("username", "STAFF")
+            )
 
     history = TripStatusHistory(
         emergency_id=e.emergency_id,
@@ -231,12 +279,23 @@ def update_emergency_status(
                 sms_service.notify_emergency_event, e.emergency_id, e.contact_number, "ARRIVED", amb_code
             )
 
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "STATUS_UPDATED",
+            "emergency_id": e.emergency_id,
+            "status": e.status,
+        },
+        "dispatcher",
+    )
+
     return {"success": True, "message": f"Status updated to {body.status}", "data": {"id": e.id, "status": e.status}}
 
 @router.post("/{req_id}/cancel")
 def cancel_emergency(
     req_id: str,
     body: CancelEmergencyRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
@@ -254,8 +313,21 @@ def cancel_emergency(
             amb.status = "AVAILABLE"
             if amb.driver:
                 amb.driver.status = "AVAILABLE"
+    if e.assigned_hospital_id:
+        AssignmentService.release_hospital_bed(
+            db, e.emergency_id, e.assigned_hospital_id, user.get("username", "STAFF")
+        )
 
     db.commit()
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "STATUS_UPDATED",
+            "emergency_id": e.emergency_id,
+            "status": "CANCELLED",
+        },
+        "dispatcher",
+    )
     return {"success": True, "message": "Emergency cancelled successfully"}
 
 @router.delete("/{req_id}")

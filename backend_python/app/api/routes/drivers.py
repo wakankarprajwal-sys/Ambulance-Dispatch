@@ -1,10 +1,11 @@
 import json
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import Driver, Ambulance, Assignment, EmergencyRequest, Hospital, TripStatusHistory, now_iso
 from app.schemas.dtos import DriverLocationUpdateRequest, DriverStatusUpdateRequest
 from app.services.routing_service import routing_graph
+from app.websocket.connection_manager import ws_manager
 from app.core.dependencies import require_driver, require_staff, get_current_user
 
 router = APIRouter(prefix="/drivers", tags=["Drivers"])
@@ -121,6 +122,7 @@ def get_driver_active_assignment(
 @router.patch("/me/location")
 def update_driver_location(
     body: DriverLocationUpdateRequest,
+    background_tasks: BackgroundTasks,
     user: dict = Depends(require_driver),
     db: Session = Depends(get_db)
 ):
@@ -133,12 +135,26 @@ def update_driver_location(
     driver.current_lng = body.longitude
 
     nearest_node = body.current_node or routing_graph.find_nearest_node(body.latitude, body.longitude)
+    ambulance_code = None
     if driver.ambulance:
         driver.ambulance.current_lat = body.latitude
         driver.ambulance.current_lng = body.longitude
         driver.ambulance.current_node = nearest_node
+        ambulance_code = driver.ambulance.ambulance_id
 
     db.commit()
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "DRIVER_LOCATION",
+            "driver_id": driver.id,
+            "ambulance_code": ambulance_code,
+            "latitude": body.latitude,
+            "longitude": body.longitude,
+            "nearest_node": nearest_node,
+        },
+        "dispatcher",
+    )
     return {"success": True, "message": "Location updated", "data": {"nearest_node": nearest_node}}
 
 @router.patch("/me/status")

@@ -2,8 +2,10 @@ import json
 from typing import Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
-from app.models.entities import Ambulance, EmergencyRequest, Assignment, TripStatusHistory, Driver
-from app.models.entities import now_iso
+from app.models.entities import (
+    Ambulance, EmergencyRequest, Assignment, TripStatusHistory, Driver,
+    HospitalFacility, EmergencyAuditLog, now_iso
+)
 
 class AssignmentService:
     """
@@ -71,6 +73,10 @@ class AssignmentService:
         )
         db.add(history)
 
+        # Reserve 1 ER/ICU bed at destination hospital if assigned
+        if hospital_id:
+            AssignmentService.lock_hospital_bed(db, emergency.emergency_id, hospital_id, assigned_by)
+
         db.commit()
         db.refresh(emergency)
         return {
@@ -81,6 +87,79 @@ class AssignmentService:
             "ambulance_code": ambulance.ambulance_id,
             "status": emergency.status
         }
+
+    @staticmethod
+    def lock_hospital_bed(db: Session, emergency_id: str, hospital_id: int, performed_by: str = "SYSTEM") -> Optional[str]:
+        """Reserve 1 available ER/ICU bed for an assigned emergency and log it."""
+        already_locked = (
+            db.query(EmergencyAuditLog)
+            .filter(EmergencyAuditLog.emergency_id == emergency_id, EmergencyAuditLog.action == "ER_BED_LOCKED")
+            .first()
+        )
+        if already_locked:
+            return None
+
+        facilities = db.query(HospitalFacility).filter(HospitalFacility.hospital_id == hospital_id).all()
+        target = None
+        for keyword in ("emergency", "icu", "trauma"):
+            for f in facilities:
+                if keyword in (f.facility_name or "").lower() and f.available_beds > 0:
+                    target = f
+                    break
+            if target:
+                break
+        if not target:
+            target = next((f for f in facilities if f.available_beds > 0), None)
+        if not target:
+            return None
+
+        target.available_beds -= 1
+        target.updated_at = now_iso()
+        db.add(EmergencyAuditLog(
+            emergency_id=emergency_id,
+            action="ER_BED_LOCKED",
+            performed_by=performed_by,
+            details=target.facility_name,
+            timestamp=now_iso()
+        ))
+        return target.facility_name
+
+    @staticmethod
+    def release_hospital_bed(db: Session, emergency_id: str, hospital_id: int, performed_by: str = "SYSTEM") -> bool:
+        """Release a previously locked ER/ICU bed when an emergency completes or is cancelled."""
+        lock_log = (
+            db.query(EmergencyAuditLog)
+            .filter(EmergencyAuditLog.emergency_id == emergency_id, EmergencyAuditLog.action == "ER_BED_LOCKED")
+            .first()
+        )
+        if not lock_log:
+            return False
+
+        already_released = (
+            db.query(EmergencyAuditLog)
+            .filter(EmergencyAuditLog.emergency_id == emergency_id, EmergencyAuditLog.action == "ER_BED_RELEASED")
+            .first()
+        )
+        if already_released:
+            return False
+
+        facilities = db.query(HospitalFacility).filter(HospitalFacility.hospital_id == hospital_id).all()
+        target = next((f for f in facilities if f.facility_name == lock_log.details and f.available_beds < f.total_beds), None)
+        if not target:
+            target = next((f for f in facilities if f.available_beds < f.total_beds), None)
+        if not target:
+            return False
+
+        target.available_beds = min(target.total_beds, target.available_beds + 1)
+        target.updated_at = now_iso()
+        db.add(EmergencyAuditLog(
+            emergency_id=emergency_id,
+            action="ER_BED_RELEASED",
+            performed_by=performed_by,
+            details=target.facility_name,
+            timestamp=now_iso()
+        ))
+        return True
 
     @staticmethod
     def reassign_ambulance(

@@ -9,6 +9,7 @@ from app.services.hospital_service import hospital_service
 from app.services.assignment_service import assignment_service
 from app.services.routing_service import routing_graph
 from app.services.sms_service import sms_service
+from app.websocket.connection_manager import ws_manager
 from app.core.dependencies import require_staff, get_current_user
 
 router = APIRouter(prefix="/dispatch", tags=["Dispatch & Routing"])
@@ -103,6 +104,16 @@ def assign_ambulance(
         distance_km=dist,
         assigned_by=user.get("username", "DISPATCHER")
     )
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "AMBULANCE_ASSIGNED",
+            "emergency_id": emergency.emergency_id,
+            "ambulance_code": result.get("ambulance_code", ""),
+            "hospital_id": hosp_db_id,
+        },
+        "dispatcher",
+    )
     if emergency.contact_number:
         background_tasks.add_task(
             sms_service.notify_emergency_event,
@@ -130,6 +141,16 @@ def reassign_ambulance(
         eta_minutes=eta,
         distance_km=dist,
         assigned_by=user.get("username", "DISPATCHER")
+    )
+    background_tasks.add_task(
+        ws_manager.broadcast,
+        {
+            "event": "AMBULANCE_ASSIGNED",
+            "emergency_id": emergency.emergency_id,
+            "ambulance_code": result.get("ambulance_code", ""),
+            "hospital_id": hosp_db_id,
+        },
+        "dispatcher",
     )
     if emergency.contact_number:
         background_tasks.add_task(

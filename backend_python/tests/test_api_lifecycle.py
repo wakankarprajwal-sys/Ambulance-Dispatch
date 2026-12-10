@@ -74,6 +74,11 @@ async def test_full_emergency_lifecycle():
         assert best_candidate["is_recommended"] is True
         selected_amb_id = best_candidate["ambulance_id"]
 
+        # Record initial hospital #1 available beds
+        hosp_before = await client.get("/api/hospitals/1", headers=headers)
+        assert hosp_before.status_code == 200
+        beds_before = sum(f["available"] for f in hosp_before.json()["data"]["facilities"])
+
         # 4. Dispatcher assigns ambulance
         assign_res = await client.post("/api/dispatch/assign", headers=headers, json={
             "request_id": req_id,
@@ -84,6 +89,20 @@ async def test_full_emergency_lifecycle():
             "distance_km": best_candidate["distance_km"]
         })
         assert assign_res.status_code == 200
+
+        # Verify enriched patient tracking telemetry + ER bed lock
+        track_res = await client.get(f"/api/emergencies/{req_id}")
+        assert track_res.status_code == 200
+        track_data = track_res.json()["data"]
+        assert track_data["ambulance_code"] is not None
+        assert track_data["amb_lat"] is not None
+        assert track_data["amb_lng"] is not None
+        assert track_data["hospital_name"] is not None
+        assert track_data["eta_minutes"] == best_candidate["eta_minutes"]
+
+        hosp_locked = await client.get("/api/hospitals/1", headers=headers)
+        beds_locked = sum(f["available"] for f in hosp_locked.json()["data"]["facilities"])
+        assert beds_locked == beds_before - 1
 
         # 5. Verify Driver gets assignment
         driver_login = await client.post("/api/auth/driver-login", json={"username": "driver_rahul", "password": "driver123"})
@@ -100,6 +119,11 @@ async def test_full_emergency_lifecycle():
             "notes": "Patient reached hospital safely"
         })
         assert status_res.status_code == 200
+
+        # Verify ER bed released back upon completion
+        hosp_after = await client.get("/api/hospitals/1", headers=headers)
+        beds_after = sum(f["available"] for f in hosp_after.json()["data"]["facilities"])
+        assert beds_after == beds_before
 
 @pytest.mark.asyncio
 async def test_ai_triage():
