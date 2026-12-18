@@ -254,7 +254,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       }
     };
     pollCalls();
-    const timer = window.setInterval(pollCalls, 3000);
+    const timer = window.setInterval(pollCalls, 10000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -308,7 +308,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
 
   useEffect(() => {
     refreshData();
-    const interval = setInterval(() => refreshData(true), 3500);
+    const interval = setInterval(() => refreshData(true), 15000);
     return () => clearInterval(interval);
   }, [filter]);
 

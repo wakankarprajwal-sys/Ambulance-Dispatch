@@ -102,7 +102,7 @@ async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs
     }
     if (err.message && err.message.includes('Failed to fetch')) {
       const currentBase = getApiBaseUrl();
-      throw new Error(`Unable to reach C++ server at ${currentBase}. Ensure backend is active and reachable.`);
+      throw new Error(`Unable to reach backend server at ${currentBase}. It may be waking up or temporarily rate-limited.`);
     }
     throw err;
   }
