@@ -311,46 +311,46 @@ function buildEmergencyInfoHtml(emg: any, isDark = false): string {
 // Dark map style
 // ---------------------------------------------------------------------------
 const DARK_MAP_STYLE: google.maps.MapTypeStyle[] = [
-  { elementType: 'geometry', stylers: [{ color: '#0a1628' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0a1628' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8899aa' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#162035' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#0d1a2e' }] },
-  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#9ca3af' }] },
-  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#1e3a5f' }] },
-  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1e2d4a' }] },
-  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#f3f4f6' }] },
-  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#142240' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0c1f35' }] },
-  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#4f88c0' }] },
-  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#0d1f35' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0b1e2e' }] },
-  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#2d6a4f' }] },
-  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#101c30' }] },
-  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#2d4a6e' }] },
-  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#d1d5db' }] },
-  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#6b7280' }] },
+  { elementType: 'geometry', stylers: [{ color: '#0b1220' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0b1220' }, { weight: 3 }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#94a3b8' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1e293b' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#0f172a' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#cbd5e1' }] },
+  { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#24344d' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#334e78' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#1d4ed8' }, { weight: 0.6 }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#f8fafc' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0a2540' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#38bdf8' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#111c30' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#0d2b24' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#34d399' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#172554' }] },
+  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#334155' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#f1f5f9' }] },
+  { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#94a3b8' }] },
 ];
 
 const LIGHT_MAP_STYLE: google.maps.MapTypeStyle[] = [
-  { elementType: 'geometry', stylers: [{ color: '#f8fafc' }] },
+  { elementType: 'geometry', stylers: [{ color: '#eef2f6' }] },
   { elementType: 'labels.text.stroke', stylers: [{ color: '#ffffff' }, { weight: 3 }] },
   { elementType: 'labels.text.fill', stylers: [{ color: '#334155' }] },
   { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#e2e8f0' }] },
-  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#64748b' }] },
-  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#fef3c7' }] },
-  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#fde68a' }] },
-  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#78350f' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#cbd5e1' }] },
+  { featureType: 'road', elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] },
   { featureType: 'road.arterial', elementType: 'geometry', stylers: [{ color: '#ffffff' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#c7d2fe' }] },
-  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#4338ca' }] },
-  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#f1f5f9' }] },
-  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#dcfce7' }] },
-  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#166534' }] },
-  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#e2e8f0' }] },
-  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#cbd5e1' }] },
-  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#1e293b' }] },
+  { featureType: 'road.highway', elementType: 'geometry', stylers: [{ color: '#fde68a' }] },
+  { featureType: 'road.highway', elementType: 'geometry.stroke', stylers: [{ color: '#f59e0b' }, { weight: 0.6 }] },
+  { featureType: 'road.highway', elementType: 'labels.text.fill', stylers: [{ color: '#78350f' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#bae6fd' }] },
+  { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#0369a1' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#e2e8f0' }] },
+  { featureType: 'poi.park', elementType: 'geometry', stylers: [{ color: '#bbf7d0' }] },
+  { featureType: 'poi.park', elementType: 'labels.text.fill', stylers: [{ color: '#15803d' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#cbd5e1' }] },
+  { featureType: 'administrative', elementType: 'geometry', stylers: [{ color: '#94a3b8' }] },
+  { featureType: 'administrative.locality', elementType: 'labels.text.fill', stylers: [{ color: '#0f172a' }] },
   { featureType: 'administrative.neighborhood', elementType: 'labels.text.fill', stylers: [{ color: '#475569' }] },
 ];
 
@@ -511,9 +511,9 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
   // Dynamically toggle real-time traffic layer
   useEffect(() => {
-    if (!trafficLayerRef.current) return;
-    trafficLayerRef.current.setMap(realtimeTrafficEnabled && mapRef.current ? mapRef.current : null);
-  }, [realtimeTrafficEnabled]);
+    if (!trafficLayerRef.current || !mapRef.current) return;
+    trafficLayerRef.current.setMap(realtimeTrafficEnabled ? mapRef.current : null);
+  }, [mapReady, realtimeTrafficEnabled]);
 
   // ---- Heatmap: compute live Pune data when enabled ------------------------
   useEffect(() => {
@@ -888,18 +888,41 @@ export const PuneMap: React.FC<MapViewProps> = ({
     const hasTraffic = trafficSegments && trafficSegments.length > 0;
 
     if (hasBase) {
+      const flowIcons: google.maps.IconSequence[] = realtimeTrafficEnabled
+        ? [
+            {
+              icon: {
+                path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+                scale: 3,
+                strokeColor: '#ffffff',
+                fillColor: '#38bdf8',
+                fillOpacity: 1,
+                strokeWeight: 1,
+              },
+              offset: '0%',
+              repeat: '70px',
+            },
+          ]
+        : [];
       if (!baseRouteRef.current) {
         baseRouteRef.current = new google.maps.Polyline({
           map,
           geodesic: true,
-          strokeColor: '#3b82f6',
-          strokeOpacity: hasTraffic ? 0.35 : 0.92,
-          strokeWeight: 5,
+          strokeColor: '#38bdf8',
+          strokeOpacity: hasTraffic ? 0.55 : 0.95,
+          strokeWeight: 6,
+          icons: flowIcons,
           zIndex: 10,
         });
       }
       baseRouteRef.current.setPath(basePath);
-      baseRouteRef.current.setOptions({ strokeOpacity: hasTraffic ? 0.35 : 0.92, map });
+      baseRouteRef.current.setOptions({
+        strokeColor: '#38bdf8',
+        strokeOpacity: hasTraffic ? 0.55 : 0.95,
+        strokeWeight: 6,
+        icons: flowIcons,
+        map,
+      });
     } else if (baseRouteRef.current) {
       baseRouteRef.current.setMap(null);
       baseRouteRef.current = null;
@@ -948,7 +971,23 @@ export const PuneMap: React.FC<MapViewProps> = ({
         baseRouteRef.current.setOptions({ strokeColor: '#dc2626', strokeOpacity: 0.7, strokeWeight: 3, map });
       }
     }
-  }, [mapReady, roadGeometry, trafficSegments, routePath]);
+  }, [mapReady, roadGeometry, trafficSegments, routePath, realtimeTrafficEnabled]);
+
+  // Animate directional live traffic pulse along active route
+  useEffect(() => {
+    if (!mapReady || !realtimeTrafficEnabled || roadGeometry.length < 2) return;
+    let offset = 0;
+    const timer = window.setInterval(() => {
+      if (!baseRouteRef.current) return;
+      offset = (offset + 2) % 100;
+      const icons = baseRouteRef.current.get('icons') as google.maps.IconSequence[] | undefined;
+      if (icons && icons.length > 0) {
+        icons[0].offset = `${offset}%`;
+        baseRouteRef.current.set('icons', [...icons]);
+      }
+    }, 80);
+    return () => window.clearInterval(timer);
+  }, [mapReady, realtimeTrafficEnabled, roadGeometry]);
 
   // ---- Step 8: Auto-fit bounds on route trigger ----------------------------
   useEffect(() => {
@@ -1069,14 +1108,14 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
           <button
             onClick={() => setRealtimeTrafficEnabled(!realtimeTrafficEnabled)}
-            className={`text-xs font-display tracking-widest uppercase px-3 py-1.5 border flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors ${
+            className={`text-xs font-display tracking-widest uppercase px-3.5 py-1.5 rounded-full border backdrop-blur-md flex items-center gap-2 cursor-pointer shadow-lg transition-all ${
               realtimeTrafficEnabled
-                ? 'bg-emerald-950/90 text-emerald-300 border-emerald-500/60 hover:bg-emerald-900'
-                : 'bg-resq-900/90 text-resq-400 border-resq-700 hover:bg-resq-800'
+                ? 'bg-emerald-950/90 text-emerald-300 border-emerald-400/70 shadow-emerald-500/20 hover:bg-emerald-900'
+                : 'bg-slate-900/90 text-slate-400 border-slate-700 hover:bg-slate-800'
             }`}
             title="Toggle Live Google Real-Time Traffic Overlay"
           >
-            <span className={`w-2 h-2 rounded-full ${realtimeTrafficEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-resq-500'}`} />
+            <span className={`w-2 h-2 rounded-full ${realtimeTrafficEnabled ? 'bg-emerald-400 animate-ping' : 'bg-slate-500'}`} />
             <span>{realtimeTrafficEnabled ? 'Live Traffic: ON' : 'Live Traffic: OFF'}</span>
           </button>
         </div>
