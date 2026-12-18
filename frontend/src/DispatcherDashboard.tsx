@@ -1638,7 +1638,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             </div>
 
             {/* Permanent Designated Map Container (Never unmounts or expands unexpectedly) */}
-            <div className="flex-1 h-[400px] xl:h-[620px] overflow-hidden mt-2 relative border border-resq-800">
+            <div className="flex-1 h-[540px] xl:h-[760px] overflow-hidden mt-2 relative border border-resq-800">
               <PuneMap
                 height="100%"
                 ambulances={displayAmbulances}
@@ -2953,9 +2953,9 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
                   </button>
                 </div>
               </div>
-              <div className="flex-1 min-h-[520px]">
+              <div className="flex-1 min-h-[640px]">
                 <PuneMap
-                  height="520px"
+                  height="640px"
                   ambulances={displayAmbulances}
                   hospitals={hospitals}
                   externalHeatmapEnabled={true}

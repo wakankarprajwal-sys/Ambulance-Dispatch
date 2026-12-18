@@ -18,7 +18,7 @@ import { importLibrary, setOptions } from '@googlemaps/js-api-loader';
 import { isPointInPuneServiceArea, PUNE_SERVICE_AREA_POLYGON } from './serviceArea';
 import { computePuneHeatmapDemand, isInsidePuneBounds, PUNE_BOUNDS } from './puneHeatmapEngine';
 import { reverseGeocodePune } from './placesService';
-import { Maximize2, Layers, AlertTriangle } from 'lucide-react';
+import { Maximize2, AlertTriangle } from 'lucide-react';
 import { getHospitalBedSummary } from './hospitalData';
 import type { TrafficSegment } from './trafficRoutingService';
 import { useTheme } from './ThemeContext';
@@ -406,14 +406,12 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(true);
 
   // Predictive Heatmap state
-  const [internalHeatmapEnabled, setInternalHeatmapEnabled] = useState(false);
-  const [internalHeatmapHour, setInternalHeatmapHour] = useState<number>(new Date().getHours());
+  const [internalHeatmapEnabled] = useState(false);
+  const [internalHeatmapHour] = useState<number>(new Date().getHours());
   const [internalHeatmapData, setInternalHeatmapData] = useState<Array<{ node_id: string; name: string; lat: number; lng: number; probability: number }>>([]);
   
   const heatmapEnabled = externalHeatmapEnabled !== undefined ? externalHeatmapEnabled : internalHeatmapEnabled;
-  const setHeatmapEnabled = setInternalHeatmapEnabled;
   const heatmapHour = externalHeatmapHour !== undefined ? externalHeatmapHour : internalHeatmapHour;
-  const setHeatmapHour = setInternalHeatmapHour;
   const heatmapData = externalHeatmapData !== undefined && externalHeatmapData.length > 0 ? externalHeatmapData : internalHeatmapData;
   // const setHeatmapData = setInternalHeatmapData;
 
@@ -1055,19 +1053,9 @@ export const PuneMap: React.FC<MapViewProps> = ({
         </div>
       )}
 
-      {/* Engine badge */}
-      {mapReady && !minimalUI && (
-        <div className="absolute top-2 right-2 z-[1000] pointer-events-none">
-          <div className="bg-resq-900/95 px-2.5 py-1 border border-resq-650 text-[10px] flex items-center gap-1.5 font-display tracking-widest uppercase">
-            <span className="w-2 h-2 bg-ops-cyan" />
-            <span className="font-semibold text-white">Google Maps API</span>
-          </div>
-        </div>
-      )}
-
       {/* Fit Route & Real-Time Traffic Toggle */}
       {mapReady && !minimalUI && (
-        <div className="absolute top-10 right-2 z-[1000] flex flex-col gap-1.5 items-end">
+        <div className="absolute top-2 right-2 z-[1000] flex flex-col gap-1.5 items-end">
           {roadGeometry.length > 1 && (
             <button
               onClick={handleFitRoute}
@@ -1091,69 +1079,6 @@ export const PuneMap: React.FC<MapViewProps> = ({
             <span className={`w-2 h-2 rounded-full ${realtimeTrafficEnabled ? 'bg-emerald-400 animate-pulse' : 'bg-resq-500'}`} />
             <span>{realtimeTrafficEnabled ? 'Live Traffic: ON' : 'Live Traffic: OFF'}</span>
           </button>
-
-          {/* Predictive Heatmap Toggle */}
-          <button
-            onClick={() => setHeatmapEnabled(!heatmapEnabled)}
-            className={`text-xs font-display tracking-widest uppercase px-3 py-1.5 border flex items-center gap-1.5 cursor-pointer shadow-lg transition-colors ${
-              heatmapEnabled
-                ? 'bg-orange-950/90 text-orange-300 border-orange-500/60 hover:bg-orange-900'
-                : 'bg-resq-900/90 text-resq-400 border-resq-700 hover:bg-resq-800'
-            }`}
-            title="Toggle Predictive Incident Heatmap"
-          >
-            <span className={`w-2 h-2 rounded-full ${heatmapEnabled ? 'bg-orange-400 animate-pulse' : 'bg-resq-500'}`} />
-            <span>{heatmapEnabled ? 'Heatmap: ON' : 'Heatmap: OFF'}</span>
-          </button>
-          {heatmapEnabled && (
-            <div className="flex items-center gap-1.5 bg-resq-900/90 border border-orange-500/40 px-2 py-1 shadow-lg">
-              <span className="text-[9px] text-orange-300 font-display uppercase tracking-widest">Hour</span>
-              <input
-                type="range" min={0} max={23} value={heatmapHour}
-                onChange={(e) => setHeatmapHour(Number(e.target.value))}
-                className="w-20 accent-orange-400"
-                title={`Heatmap hour: ${heatmapHour}:00`}
-              />
-              <span className="text-[9px] text-orange-200 font-mono w-8">{String(heatmapHour).padStart(2,'0')}:00</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Fleet & Traffic Legend */}
-      {mapReady && !minimalUI && (
-        <div className="absolute bottom-2 left-2 bg-resq-900/95 p-2.5 border border-resq-650 text-[10px] z-[1000] space-y-1.5 max-w-xs">
-          <div className="font-display tracking-widest uppercase font-semibold text-resq-200 flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-ops-cyan" />
-              <span>Fleet &amp; traffic legend</span>
-            </div>
-            <span className="text-[9px] text-resq-400 font-mono">70+ Fleet</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1 py-1 border-y border-resq-750 text-[10px]">
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-sky-500" /><span className="text-sky-300 font-semibold text-[9px]">BLS Unit</span></div>
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-red-500" /><span className="text-red-300 font-semibold text-[9px]">ALS Unit</span></div>
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-emerald-500" /><span className="text-emerald-300 font-semibold text-[9px]">Newborn NICU</span></div>
-            <div className="flex items-center gap-1.5 text-resq-300"><span className="w-2.5 h-2.5 bg-cyan-400" /><span className="text-cyan-300 font-semibold text-[9px]">Selected Unit</span></div>
-          </div>
-          {heatmapEnabled && (
-            <div className="pt-1 border-t border-resq-750 mt-1">
-              <div className="text-[9px] text-orange-300 font-display uppercase tracking-widest mb-1">Incident Risk ({String(heatmapHour).padStart(2,'0')}:00)</div>
-              <div className="flex items-center gap-2 text-[9px]">
-                <span className="flex items-center gap-1 text-green-400"><span className="w-2 h-2 bg-green-600 rounded-full" /> Low</span>
-                <span className="flex items-center gap-1 text-amber-400"><span className="w-2 h-2 bg-amber-500 rounded-full" /> Med</span>
-                <span className="flex items-center gap-1 text-red-400"><span className="w-2 h-2 bg-red-600 rounded-full" /> High</span>
-              </div>
-            </div>
-          )}
-          <div className="flex items-center justify-between pt-0.5 text-[9px]">
-            <span className="text-resq-400">Traffic:</span>
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 text-emerald-400 font-semibold"><span className="w-2 h-2 bg-emerald-500" /> Low</span>
-              <span className="flex items-center gap-1 text-amber-400 font-semibold"><span className="w-2 h-2 bg-amber-500" /> Mod</span>
-              <span className="flex items-center gap-1 text-rose-400 font-semibold"><span className="w-2 h-2 bg-rose-500" /> Heavy</span>
-            </div>
-          </div>
         </div>
       )}
     </div>
