@@ -96,42 +96,87 @@ export interface MapViewProps {
 // Color helpers
 // ---------------------------------------------------------------------------
 function getAmbulanceSvgIcon(type: string): string {
-  if (type === 'NEWBORN') {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#064e3b;display:block">
-      <rect width="500" height="300" rx="16" fill="#064e3b"/>
-      <path d="M 75 200 L 75 105 Q 75 90 95 90 L 310 90 L 360 135 L 415 145 Q 430 150 430 170 L 430 210 L 75 210 Z" fill="#ffffff"/>
-      <path d="M 315 105 L 360 138 L 315 138 Z" fill="#0f172a"/>
-      <path d="M 368 140 L 410 146 L 410 168 L 368 168 Z" fill="#1e293b"/>
-      <path d="M 75 158 L 430 158 L 430 182 L 75 182 Z" fill="#10b981"/>
-      <circle cx="145" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-      <circle cx="365" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-      <text x="210" y="135" font-family="monospace" font-size="28" font-weight="900" fill="#064e3b">NEWBORN NICU</text>
-      <text x="180" y="176" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">NEONATAL INCUBATOR</text>
-    </svg>`;
-  }
-  if (type === 'ALS' || type === 'MICU') {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#2d1515;display:block">
-      <rect width="500" height="300" rx="16" fill="#2d1515"/>
-      <path d="M 70 200 L 70 95 Q 70 85 85 85 L 290 85 L 300 115 L 370 135 L 420 145 Q 435 150 435 170 L 435 210 L 70 210 Z" fill="#ffffff"/>
-      <path d="M 305 118 L 365 138 L 305 138 Z" fill="#0f172a"/>
-      <path d="M 372 140 L 415 146 L 415 168 L 372 168 Z" fill="#1e293b"/>
-      <path d="M 70 155 L 435 155 L 435 180 L 70 180 Z" fill="#dc2626"/>
-      <circle cx="145" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-      <circle cx="365" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-      <text x="230" y="135" font-family="monospace" font-size="30" font-weight="900" fill="#dc2626">ALS UNIT</text>
-      <text x="175" y="174" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">ADVANCED LIFE SUPPORT</text>
-    </svg>`;
-  }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 300" style="width:100%;height:100px;border-radius:6px;margin:6px 0;background:#1e293b;display:block">
-    <rect width="500" height="300" rx="16" fill="#1e293b"/>
-    <path d="M 80 200 L 80 120 Q 80 100 100 100 L 320 100 L 370 140 L 410 145 Q 425 150 425 170 L 425 210 L 80 210 Z" fill="#ffffff"/>
-    <path d="M 325 110 L 365 142 L 325 142 Z" fill="#0f172a"/>
-    <path d="M 372 144 L 405 147 L 405 168 L 372 168 Z" fill="#1e293b"/>
-    <path d="M 80 160 L 425 160 L 425 180 L 80 180 Z" fill="#0284c7"/>
-    <circle cx="150" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-    <circle cx="360" cy="210" r="30" fill="#0f172a" stroke="#cbd5e1" stroke-width="4"/>
-    <text x="220" y="140" font-family="monospace" font-size="30" font-weight="900" fill="#0284c7">BLS UNIT</text>
-    <text x="210" y="174" font-family="sans-serif" font-size="16" font-weight="bold" fill="#ffffff">BASIC LIFE SUPPORT</text>
+  const isNewborn = type === 'NEWBORN';
+  const isAls = type === 'ALS' || type === 'MICU';
+  const bgTop = isNewborn ? '#064e3b' : isAls ? '#450a0a' : '#0c2340';
+  const bgBot = isNewborn ? '#022c22' : isAls ? '#1c0808' : '#071324';
+  const accent = isNewborn ? '#10b981' : isAls ? '#ef4444' : '#0ea5e9';
+  const accentDark = isNewborn ? '#047857' : isAls ? '#b91c1c' : '#0369a1';
+  const sirenLeft = isNewborn ? '#34d399' : '#ef4444';
+  const sirenRight = isNewborn ? '#fef08a' : '#38bdf8';
+  const title = isNewborn ? 'NEWBORN NICU' : isAls ? 'ALS / MICU UNIT' : 'BLS AMBULANCE';
+  const subtitle = isNewborn ? 'NEONATAL INCUBATOR & VENTILATOR' : isAls ? 'ADVANCED LIFE SUPPORT' : 'BASIC LIFE SUPPORT';
+  const ecgLine = isAls
+    ? `<polyline points="92,169 125,169 133,157 141,180 149,153 157,173 164,169 200,169" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round" opacity="0.9"/>`
+    : `<line x1="92" y1="169" x2="205" y2="169" stroke="#ffffff" stroke-width="2" stroke-dasharray="10,6" opacity="0.7"/>`;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 280" style="width:100%;height:112px;border-radius:10px;margin:6px 0;display:block;box-shadow:0 4px 14px rgba(0,0,0,0.28)">
+    <defs>
+      <linearGradient id="bg-${type}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${bgTop}"/>
+        <stop offset="100%" stop-color="${bgBot}"/>
+      </linearGradient>
+      <linearGradient id="body-${type}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#ffffff"/>
+        <stop offset="78%" stop-color="#f1f5f9"/>
+        <stop offset="100%" stop-color="#cbd5e1"/>
+      </linearGradient>
+    </defs>
+    <rect width="500" height="280" rx="14" fill="url(#bg-${type})"/>
+    <!-- Subtle horizon glow & road -->
+    <ellipse cx="250" cy="222" rx="195" ry="12" fill="rgba(0,0,0,0.45)"/>
+    <line x1="36" y1="226" x2="464" y2="226" stroke="rgba(255,255,255,0.18)" stroke-width="2" stroke-dasharray="18,12"/>
+    <!-- Roof lightbar -->
+    <rect x="275" y="72" width="26" height="14" rx="4" fill="${sirenLeft}"/>
+    <rect x="301" y="72" width="22" height="14" rx="4" fill="${sirenRight}"/>
+    <rect x="272" y="84" width="54" height="5" rx="2" fill="#334155"/>
+    <circle cx="288" cy="76" r="14" fill="${sirenLeft}" opacity="0.22"/>
+    <circle cx="312" cy="76" r="14" fill="${sirenRight}" opacity="0.22"/>
+    <!-- Rear beacon -->
+    <rect x="82" y="83" width="16" height="9" rx="3" fill="${sirenLeft}"/>
+    <!-- Main body & cab -->
+    <path d="M 74 202 L 74 102 Q 74 88 90 88 L 314 88 Q 326 88 334 98 L 372 138 L 418 148 Q 434 152 434 170 L 434 198 Q 434 206 424 206 L 84 206 Q 74 206 74 202 Z" fill="url(#body-${type})"/>
+    <!-- Accent side stripe -->
+    <rect x="74" y="156" width="360" height="26" fill="${accent}"/>
+    <rect x="74" y="182" width="360" height="5" fill="${accentDark}"/>
+    ${ecgLine}
+    <!-- Cab windshield & window -->
+    <path d="M 320 99 L 362 136 L 320 136 Z" fill="#0f172a"/>
+    <path d="M 325 106 L 349 128 L 325 128 Z" fill="#38bdf8" opacity="0.32"/>
+    <path d="M 304 102 L 315 102 L 315 136 L 304 136 Z" fill="#1e293b"/>
+    <!-- Side mirror & door seam -->
+    <line x1="296" y1="88" x2="296" y2="205" stroke="#94a3b8" stroke-width="1.5"/>
+    <rect x="303" y="144" width="14" height="3.5" rx="1.5" fill="#475569"/>
+    <!-- Rear bumper, headlight & taillight -->
+    <rect x="68" y="188" width="10" height="16" rx="3" fill="#475569"/>
+    <rect x="74" y="160" width="7" height="16" rx="2" fill="#fb7185"/>
+    <rect x="424" y="164" width="10" height="14" rx="3" fill="#fef08a"/>
+    <polygon points="434,166 472,158 472,188 434,176" fill="#fef08a" opacity="0.16"/>
+    <!-- Medical Cross Emblem -->
+    <g transform="translate(118, 121)">
+      <circle cx="0" cy="0" r="22" fill="#ffffff" stroke="${accent}" stroke-width="3"/>
+      <rect x="-5" y="-13" width="10" height="26" rx="2" fill="${accent}"/>
+      <rect x="-13" y="-5" width="26" height="10" rx="2" fill="${accent}"/>
+    </g>
+    <!-- Labels -->
+    <text x="152" y="128" font-family="sans-serif" font-size="18" font-weight="900" fill="${accentDark}" letter-spacing="0.8">${title}</text>
+    <text x="218" y="174" font-family="sans-serif" font-size="11.5" font-weight="800" fill="#ffffff" letter-spacing="0.6">${subtitle}</text>
+    <!-- Wheels -->
+    <g transform="translate(148, 206)">
+      <circle r="27" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+      <circle r="15" fill="#e2e8f0"/>
+      <circle r="8" fill="#64748b"/>
+      <circle r="3" fill="#0f172a"/>
+    </g>
+    <g transform="translate(362, 206)">
+      <circle r="27" fill="#0f172a" stroke="#1e293b" stroke-width="2"/>
+      <circle r="15" fill="#e2e8f0"/>
+      <circle r="8" fill="#64748b"/>
+      <circle r="3" fill="#0f172a"/>
+    </g>
+    <!-- Wheel arch highlights -->
+    <path d="M 118 206 A 30 30 0 0 1 178 206" fill="none" stroke="#334155" stroke-width="3"/>
+    <path d="M 332 206 A 30 30 0 0 1 392 206" fill="none" stroke="#334155" stroke-width="3"/>
   </svg>`;
 }
 
@@ -146,47 +191,59 @@ function ambulanceColor(amb: any, isSelected: boolean): string {
   return '#0284c7'; // Sky Blue for BLS
 }
 
-function ambulanceSize(amb: any, isSelected: boolean): number {
-  if (isSelected) return 10;
-  if (amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE') return 8;
-  return 7;
-}
-
 // ---------------------------------------------------------------------------
 // SVG helpers for marker content
 // ---------------------------------------------------------------------------
-function makeCircleSvg(color: string, size: number, pulse: boolean): string {
-  const outerR = size;
-  const dim = outerR * 2 + 6;
-  const cx = dim / 2;
-  const pulseEl = pulse
-    ? `<circle cx="${cx}" cy="${cx}" r="${outerR + 1}" fill="${color}" opacity="0.35">
-        <animate attributeName="r" from="${outerR}" to="${outerR + 6}" dur="1.8s" repeatCount="indefinite"/>
-        <animate attributeName="opacity" from="0.45" to="0" dur="1.8s" repeatCount="indefinite"/>
+function makeAmbulanceMarkerSvg(color: string, dim: number, pulse: boolean, isSelected: boolean): string {
+  const c = dim / 2;
+  const r = dim * 0.34;
+  const pulseEl = pulse || isSelected
+    ? `<circle cx="${c}" cy="${c}" r="${r + 2}" fill="${color}" opacity="0.4">
+        <animate attributeName="r" from="${r + 1}" to="${dim * 0.49}" dur="1.5s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" from="0.55" to="0" dur="1.5s" repeatCount="indefinite"/>
        </circle>`
     : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${dim}" height="${dim}">
+  const ringStroke = isSelected ? '#e0f2fe' : '#ffffff';
+  const ringWidth = isSelected ? 2.8 : 2;
+  const scale = (r * 1.55) / 28;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${dim}" height="${dim}" viewBox="0 0 ${dim} ${dim}">
     ${pulseEl}
-    <circle cx="${cx}" cy="${cx}" r="${outerR}" fill="${color}" stroke="#ffffff" stroke-width="2"/>
-    <circle cx="${cx}" cy="${cx}" r="${outerR * 0.38}" fill="rgba(255,255,255,0.55)"/>
+    <circle cx="${c}" cy="${c + 1}" r="${r + 0.5}" fill="rgba(0,0,0,0.42)"/>
+    <circle cx="${c}" cy="${c}" r="${r}" fill="${color}" stroke="${ringStroke}" stroke-width="${ringWidth}"/>
+    <g transform="translate(${c}, ${c + 0.5}) scale(${scale.toFixed(3)}) translate(-14, -14)">
+      <!-- Roof siren -->
+      <rect x="13" y="4.5" width="4" height="2.4" rx="1" fill="#fef08a"/>
+      <!-- Ambulance van body -->
+      <path d="M 3 19 L 3 9 Q 3 7.2 5 7.2 L 17.5 7.2 L 21.8 11.4 L 24.4 12.2 Q 25.5 12.7 25.5 14.3 L 25.5 19 Z" fill="#ffffff"/>
+      <!-- Windshield -->
+      <path d="M 18.2 8.9 L 21.2 11.8 L 18.2 11.8 Z" fill="#0f172a"/>
+      <!-- Medical cross -->
+      <rect x="9.3" y="9.8" width="2.4" height="6.8" rx="0.6" fill="${color}"/>
+      <rect x="7.1" y="12" width="6.8" height="2.4" rx="0.6" fill="${color}"/>
+      <!-- Wheels -->
+      <circle cx="8.2" cy="19.3" r="2.7" fill="#0f172a" stroke="#e2e8f0" stroke-width="0.9"/>
+      <circle cx="20.4" cy="19.3" r="2.7" fill="#0f172a" stroke="#e2e8f0" stroke-width="0.9"/>
+    </g>
   </svg>`;
 }
 
 function makeHospitalSvg(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22">
-    <rect x="1" y="1" width="20" height="20" rx="5" fill="#059669" stroke="#ffffff" stroke-width="2"/>
-    <text x="11" y="16" font-family="sans-serif" font-size="14" font-weight="900" fill="#ffffff" text-anchor="middle">+</text>
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28">
+    <circle cx="14" cy="15" r="11" fill="rgba(0,0,0,0.35)"/>
+    <rect x="3" y="3" width="22" height="22" rx="7" fill="#059669" stroke="#ffffff" stroke-width="2.2"/>
+    <rect x="12" y="8" width="4" height="12" rx="1" fill="#ffffff"/>
+    <rect x="8" y="12" width="12" height="4" rx="1" fill="#ffffff"/>
   </svg>`;
 }
 
 function makeEmergencySvg(): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24">
-    <circle cx="12" cy="12" r="9" fill="#ef4444" opacity="0.35">
-      <animate attributeName="r" from="8" to="14" dur="1.8s" repeatCount="indefinite"/>
-      <animate attributeName="opacity" from="0.5" to="0" dur="1.8s" repeatCount="indefinite"/>
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+    <circle cx="16" cy="16" r="10" fill="#ef4444" opacity="0.4">
+      <animate attributeName="r" from="9" to="16" dur="1.5s" repeatCount="indefinite"/>
+      <animate attributeName="opacity" from="0.55" to="0" dur="1.5s" repeatCount="indefinite"/>
     </circle>
-    <circle cx="12" cy="12" r="7" fill="#ef4444" stroke="#ffffff" stroke-width="2"/>
-    <text x="12" y="17" font-family="sans-serif" font-size="12" font-weight="900" fill="#ffffff" text-anchor="middle">!</text>
+    <circle cx="16" cy="16" r="9" fill="#dc2626" stroke="#ffffff" stroke-width="2.5"/>
+    <text x="16" y="21" font-family="sans-serif" font-size="13" font-weight="900" fill="#ffffff" text-anchor="middle">!</text>
   </svg>`;
 }
 
@@ -238,18 +295,21 @@ function buildAmbulanceInfoHtml(amb: any, isSelected: boolean, isDark = false): 
   const borderCol = isDark ? '#334155' : '#e2e8f0';
   const badgeBg = isDark ? '#1e293b' : '#f1f5f9';
 
-  return `<div style="font-family:sans-serif;min-width:240px;max-width:280px;font-size:12px;color:${textColor}">
-    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${borderCol};padding-bottom:4px;margin-bottom:4px">
-      <strong style="${isSelected ? 'color:#38bdf8' : `color:${textColor}`};font-size:14px">${amb.ambulance_id}</strong>
-      <span style="font-family:monospace;font-size:10px;background:${badgeBg};color:${textColor};padding:2px 6px;border-radius:4px">${amb.vehicle_number || 'MH-12'}</span>
+  return `<div style="font-family:system-ui,-apple-system,sans-serif;min-width:252px;max-width:296px;font-size:12px;color:${textColor};padding:2px">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${borderCol};padding-bottom:6px;margin-bottom:6px">
+      <div style="display:flex;align-items:center;gap:6px">
+        <span style="width:8px;height:8px;border-radius:9999px;background:${amb.type === 'NEWBORN' ? '#10b981' : amb.type === 'ALS' || amb.type === 'MICU' ? '#ef4444' : '#0284c7'};display:inline-block"></span>
+        <strong style="${isSelected ? 'color:#38bdf8' : `color:${textColor}`};font-size:14px;letter-spacing:0.2px">${amb.ambulance_id}</strong>
+      </div>
+      <span style="font-family:monospace;font-size:10px;font-weight:700;background:${badgeBg};color:${textColor};padding:2px 7px;border-radius:9999px;border:1px solid ${borderCol}">${amb.vehicle_number || 'MH-12'}</span>
     </div>
     ${getAmbulanceSvgIcon(amb.type)}
-    ${isSelected ? `<div style="background:${isDark ? '#0c4a6e' : '#cffafe'};color:${isDark ? '#7dd3fc' : '#164e63'};font-size:10px;font-weight:700;padding:2px 6px;border-radius:4px;text-align:center;margin-bottom:4px">Active Dispatch Selection</div>` : ''}
-    <div style="display:flex;justify-content:space-between;margin-bottom:4px;align-items:center">
-      <span style="color:${isDark ? '#94a3b8' : '#475569'}">Unit: <strong style="color:${amb.type === 'NEWBORN' ? '#10b981' : amb.type === 'ALS' ? '#ef4444' : '#0284c7'}">${amb.type === 'NEWBORN' ? 'NEWBORN (NICU)' : amb.type}</strong></span>
-      <span style="${statusStyle};font-size:10px;font-weight:700;text-transform:uppercase">${amb.status === 'TRANSPORTING' ? 'Transporting Patient' : amb.status}</span>
+    ${isSelected ? `<div style="background:${isDark ? '#0c4a6e' : '#e0f2fe'};color:${isDark ? '#7dd3fc' : '#0369a1'};border:1px solid ${isDark ? '#0284c7' : '#7dd3fc'};font-size:10px;font-weight:700;padding:3px 8px;border-radius:9999px;text-align:center;margin-bottom:6px;letter-spacing:0.4px">★ ACTIVE DISPATCH UNIT</div>` : ''}
+    <div style="display:flex;justify-content:space-between;margin-bottom:6px;align-items:center;background:${badgeBg};padding:5px 8px;border-radius:8px;border:1px solid ${borderCol}">
+      <span style="color:${isDark ? '#94a3b8' : '#475569'};font-size:11px">Type: <strong style="color:${amb.type === 'NEWBORN' ? '#10b981' : amb.type === 'ALS' || amb.type === 'MICU' ? '#ef4444' : '#0284c7'}">${amb.type === 'NEWBORN' ? 'NEWBORN NICU' : amb.type}</strong></span>
+      <span style="${statusStyle};font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:0.3px">${amb.status === 'TRANSPORTING' ? 'Transporting' : amb.status}</span>
     </div>
-    <div style="font-size:11px;color:${subtextColor}">Driver: <strong>${amb.driver_name || 'Assigned Crew'}</strong></div>
+    <div style="font-size:11px;color:${subtextColor};margin-bottom:2px">Driver: <strong style="color:${textColor}">${amb.driver_name || 'Assigned Crew'}</strong></div>
     ${extra}
   </div>`;
 }
@@ -682,11 +742,10 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
       const isSelected = id === selectedAmbulanceId;
       const color = ambulanceColor(amb, isSelected);
-      const size  = ambulanceSize(amb, isSelected);
       const pulse = amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE';
       const pos   = { lat: amb.current_lat, lng: amb.current_lng };
-      const dim   = size * 2 + 6;
-      const icon  = svgIcon(makeCircleSvg(color, size, pulse), dim);
+      const dim   = isSelected ? 46 : pulse ? 42 : 34;
+      const icon  = svgIcon(makeAmbulanceMarkerSvg(color, dim, pulse, isSelected), dim);
 
       if (ambMarkersRef.current.has(id)) {
         // Update in-place
@@ -755,7 +814,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       const m = new google.maps.Marker({
         position: { lat: hosp.latitude, lng: hosp.longitude },
         map,
-        icon: svgIcon(makeHospitalSvg(), 22),
+        icon: svgIcon(makeHospitalSvg(), 28),
         title: hosp.name,
         zIndex: 200,
       });
@@ -799,7 +858,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       const m = new google.maps.Marker({
         position: { lat: emg.latitude, lng: emg.longitude },
         map,
-        icon: svgIcon(makeEmergencySvg(), 24),
+        icon: svgIcon(makeEmergencySvg(), 32),
         title: id,
         zIndex: 800,
       });
