@@ -9,28 +9,39 @@
 :root {
   --radius: 0.75rem;
 
+  /* ---------------- Brand Ocean Palette ---------------- */
+  --ocean-deep: #03045e;
+  --ocean-royal: #023e8a;
+  --ocean-trust: #0077b6;
+  --ocean-azure: #0096c7;
+  --ocean-cyan: #00b4d8;
+  --ocean-sky: #48cae4;
+  --ocean-ice: #90e0ef;
+  --ocean-mist: #ade8f4;
+  --ocean-frost: #caf0f8;
+
   /* ---------------- Light Mode Defaults ---------------- */
-  --bg-page: #f8fafc;
+  --bg-page: #f0f9fc;
   --bg-card: #ffffff;
-  --bg-card-subtle: #f1f5f9;
-  --text-main: #0f172a;
-  --text-muted: #64748b;
-  --border-light: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --bg-card-subtle: #caf0f8;
+  --text-main: #03045e;
+  --text-muted: #0077b6;
+  --border-light: #ade8f4;
+  --border-strong: #90e0ef;
 
   /* ResQGrid CAD tokens (Light Mode) */
-  --rg-bg: #f1f5f9;
+  --rg-bg: #eef9fc;
   --rg-surface: rgba(255, 255, 255, 0.94);
-  --rg-surface-2: #f8fafc;
-  --rg-surface-3: #e2e8f0;
-  --rg-text: #0f172a;
-  --rg-muted: #64748b;
-  --rg-border: #cbd5e1;
-  --rg-border-soft: #e2e8f0;
+  --rg-surface-2: rgba(202, 240, 248, 0.42);
+  --rg-surface-3: #ade8f4;
+  --rg-text: #03045e;
+  --rg-muted: #023e8a;
+  --rg-border: #90e0ef;
+  --rg-border-soft: #caf0f8;
   --rg-radius: 12px;
   --rg-display: 'Inter', system-ui, sans-serif;
   --rg-ease: 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  --rg-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --rg-shadow: 0 10px 30px -10px rgba(3, 4, 94, 0.14), 0 2px 6px rgba(0, 119, 182, 0.08);
 
   /* Status and Brand Colors */
   --emergency-red: #e53935;
@@ -39,73 +50,73 @@
   --emergency-red-border: #fecaca;
   --rg-red: #e53935;
 
-  --medical-teal: #0d9488;
-  --medical-teal-light: #f0fdfa;
-  --medical-blue: #0284c7;
-  --medical-blue-light: #f0f9ff;
+  --medical-teal: #0096c7;
+  --medical-teal-light: #caf0f8;
+  --medical-blue: #0077b6;
+  --medical-blue-light: #ade8f4;
 
   /* Component specific light overrides */
-  --mast-bg: #ffffff;
-  --mast-text: #0f172a;
+  --mast-bg: rgba(255, 255, 255, 0.92);
+  --mast-text: #03045e;
   --input-bg: #ffffff;
-  --input-text: #0f172a;
-  --input-border: #cbd5e1;
-  --tabs-bg: #e2e8f0;
-  --tab-active-bg: #ffffff;
-  --tab-active-text: #0f172a;
-  --tab-inactive-text: #64748b;
-  --btn-bg: #e2e8f0;
-  --btn-text: #0f172a;
-  --btn-hover: #cbd5e1;
-  --scrollbar-track: #f1f5f9;
-  --scrollbar-thumb: #cbd5e1;
-  --meter-val: #0f172a;
+  --input-text: #03045e;
+  --input-border: #90e0ef;
+  --tabs-bg: #caf0f8;
+  --tab-active-bg: #0077b6;
+  --tab-active-text: #ffffff;
+  --tab-inactive-text: #023e8a;
+  --btn-bg: #ade8f4;
+  --btn-text: #03045e;
+  --btn-hover: #90e0ef;
+  --scrollbar-track: #caf0f8;
+  --scrollbar-thumb: #48cae4;
+  --meter-val: #03045e;
 }
 
 /* ---------------- Dark Mode Overrides ---------------- */
 html.dark,
 [data-theme='dark'] {
-  --bg-page: #070a10;
-  --bg-card: #0e1420;
-  --bg-card-subtle: #141c2c;
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --border-light: #1e293b;
-  --border-strong: #334155;
+  --bg-page: #020526;
+  --bg-card: #030b3f;
+  --bg-card-subtle: #022b61;
+  --text-main: #caf0f8;
+  --text-muted: #90e0ef;
+  --border-light: rgba(0, 150, 199, 0.35);
+  --border-strong: rgba(0, 180, 216, 0.5);
 
   /* ResQGrid CAD tokens (Dark Mode) */
-  --rg-bg: #050811;
-  --rg-surface: rgba(14, 21, 35, 0.88);
-  --rg-surface-2: rgba(21, 31, 50, 0.85);
-  --rg-surface-3: #1e293b;
-  --rg-text: #f1f5f9;
-  --rg-muted: #94a3b8;
-  --rg-border: rgba(56, 78, 112, 0.55);
-  --rg-border-soft: rgba(30, 41, 59, 0.7);
-  --rg-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --rg-bg: #020420;
+  --rg-surface: rgba(3, 18, 66, 0.86);
+  --rg-surface-2: rgba(2, 62, 138, 0.36);
+  --rg-surface-3: rgba(0, 119, 182, 0.35);
+  --rg-text: #caf0f8;
+  --rg-muted: #90e0ef;
+  --rg-border: rgba(72, 202, 228, 0.28);
+  --rg-border-soft: rgba(0, 150, 199, 0.22);
+  --rg-shadow: 0 14px 36px -12px rgba(2, 4, 32, 0.82), inset 0 1px 0 rgba(144, 224, 239, 0.12);
 
-  --emergency-red-light: rgba(229, 57, 53, 0.12);
-  --emergency-red-border: rgba(229, 57, 53, 0.35);
+  --emergency-red-light: rgba(229, 57, 53, 0.14);
+  --emergency-red-border: rgba(229, 57, 53, 0.4);
 
-  --medical-teal-light: rgba(13, 148, 136, 0.12);
-  --medical-blue-light: rgba(2, 132, 199, 0.12);
+  --medical-teal-light: rgba(0, 180, 216, 0.14);
+  --medical-blue-light: rgba(0, 119, 182, 0.22);
 
   /* Component specific dark overrides */
-  --mast-bg: #0a0f19;
-  --mast-text: #f8fafc;
-  --input-bg: #060910;
-  --input-text: #f1f5f9;
-  --input-border: #222f46;
-  --tabs-bg: #060910;
-  --tab-active-bg: #141c2c;
+  --mast-bg: rgba(3, 4, 94, 0.82);
+  --mast-text: #caf0f8;
+  --input-bg: rgba(2, 12, 46, 0.9);
+  --input-text: #caf0f8;
+  --input-border: rgba(72, 202, 228, 0.32);
+  --tabs-bg: rgba(2, 12, 46, 0.78);
+  --tab-active-bg: linear-gradient(135deg, #0077b6 0%, #00b4d8 100%);
   --tab-active-text: #ffffff;
-  --tab-inactive-text: #94a3b8;
-  --btn-bg: #141c2c;
-  --btn-text: #e2e8f0;
-  --btn-hover: #1e293c;
-  --scrollbar-track: #070a10;
-  --scrollbar-thumb: #222f46;
-  --meter-val: #f8fafc;
+  --tab-inactive-text: #90e0ef;
+  --btn-bg: rgba(2, 62, 138, 0.65);
+  --btn-text: #caf0f8;
+  --btn-hover: rgba(0, 119, 182, 0.85);
+  --scrollbar-track: #020420;
+  --scrollbar-thumb: #023e8a;
+  --meter-val: #48cae4;
 }
 
 @layer base {
@@ -154,11 +165,11 @@ html.dark,
 .ops-app-bg {
   background-color: var(--rg-bg);
   background-image:
-    radial-gradient(ellipse 65% 40% at 10% 0%, rgba(229, 57, 53, 0.09), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 95% 5%, rgba(14, 165, 233, 0.09), transparent 55%),
-    radial-gradient(ellipse 50% 35% at 50% 100%, rgba(16, 185, 129, 0.05), transparent 60%),
-    linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+    radial-gradient(ellipse 70% 45% at 0% 0%, rgba(2, 62, 138, 0.24), transparent 55%),
+    radial-gradient(ellipse 65% 45% at 100% 0%, rgba(0, 180, 216, 0.18), transparent 55%),
+    radial-gradient(ellipse 55% 40% at 50% 100%, rgba(0, 119, 182, 0.16), transparent 60%),
+    linear-gradient(rgba(72, 202, 228, 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(72, 202, 228, 0.05) 1px, transparent 1px);
   background-size: auto, auto, auto, 48px 48px, 48px 48px;
 }
 
@@ -168,7 +179,7 @@ html.dark,
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--rg-border);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.16), inset 0 -1px 0 rgba(56, 189, 248, 0.14);
+  box-shadow: 0 6px 24px rgba(3, 4, 94, 0.2), inset 0 -1px 0 rgba(72, 202, 228, 0.3);
   color: var(--mast-text);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
@@ -229,8 +240,8 @@ html.dark,
 }
 
 .ops-input:focus {
-  border-color: #5b8fd4;
-  box-shadow: 0 0 0 2px rgba(91, 143, 212, 0.18);
+  border-color: #00b4d8;
+  box-shadow: 0 0 0 3px rgba(0, 180, 216, 0.25);
 }
 
 .ops-btn {
@@ -274,15 +285,15 @@ html.dark,
 }
 
 .ops-btn-cyan {
-  background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%);
-  border-color: rgba(56, 189, 248, 0.5);
-  color: #f0f9ff;
-  box-shadow: 0 4px 14px rgba(8, 145, 178, 0.3);
+  background: linear-gradient(135deg, #0077b6 0%, #00b4d8 100%);
+  border-color: rgba(144, 224, 239, 0.55);
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 180, 216, 0.35);
 }
 
 .ops-btn-cyan:hover {
-  background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%);
-  box-shadow: 0 6px 18px rgba(6, 182, 212, 0.4);
+  background: linear-gradient(135deg, #0096c7 0%, #48cae4 100%);
+  box-shadow: 0 6px 22px rgba(72, 202, 228, 0.45);
 }
 
 .ops-btn-amber {
