@@ -4,6 +4,7 @@ import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
 import { DriverPortal } from './DriverPortal';
 import { HospitalPortal } from './HospitalPortal';
+import { HospitalAuthScreen } from './HospitalAuthScreen';
 import { LocationSharePage } from './LocationSharePage';
 import { Shield, Truck, Siren, Building2, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
@@ -202,6 +203,15 @@ export const App: React.FC = () => {
       // ignore
     }
   };
+
+  // Full-screen SereneCare-style split login for the Hospital ER Portal
+  if (activeRoute === 'hospital' && !hospitalAuth) {
+    return (
+      <AppErrorBoundary>
+        <HospitalAuthScreen onSuccess={handleHospitalLoginSuccess} />
+      </AppErrorBoundary>
+    );
+  }
 
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
 
@@ -452,134 +462,6 @@ function AuthScreen({
             </span>
             <span>
               Pass: <strong className="text-slate-800 dark:text-slate-200">{hintRight}</strong>
-            </span>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function HospitalAuthScreen({
-  onSuccess,
-}: {
-  onSuccess: (auth: { token: string; user: any }) => void;
-}) {
-  const [directory, setDirectory] = useState<Array<{ id: number; hospital_id: string; name: string; username: string }>>([]);
-  const [username, setUsername] = useState('hosp_h01');
-  const [password, setPassword] = useState('hospital123');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    api.getHospitalDirectory()
-      .then((list: any) => {
-        if (Array.isArray(list) && list.length > 0) {
-          setDirectory(list);
-          setUsername(list[0].username);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const res = await api.loginHospital({ username, password });
-      if (res?.token) {
-        onSuccess({ token: res.token, user: res });
-      } else {
-        setError('Invalid hospital ID or password');
-      }
-    } catch (err: any) {
-      setError(err?.payload?.detail || err?.message || 'Unable to sign in');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-6 bg-slate-50 dark:bg-[#050811] transition-colors duration-200">
-      <div className="max-w-md w-full steel-frame p-8 space-y-6">
-        <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-600 dark:text-emerald-300 text-xs font-bold mb-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
-            <span>Hospital ER Command</span>
-          </div>
-          <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Hospital Sign-in</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
-            Monitor incoming ambulances &amp; live ETAs, update bed availability, or divert requests when ER is full.
-          </p>
-        </div>
-
-        {error && (
-          <div className="text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 p-3 rounded-xl font-medium">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {directory.length > 0 && (
-            <div>
-              <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-                Select Hospital
-              </label>
-              <select
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="ops-input h-12"
-              >
-                {directory.map((h) => (
-                  <option key={h.id} value={h.username}>
-                    {h.name} ({h.hospital_id})
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-              Hospital Login ID
-            </label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="ops-input h-12 font-mono"
-              required
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
-              Passcode
-            </label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="ops-input h-12 font-mono"
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full touch-target-emergency h-12 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm tracking-wide uppercase transition shadow-md shadow-emerald-600/25 mt-2 cursor-pointer"
-          >
-            {loading ? 'Signing in...' : 'Open ER Command Portal'}
-          </button>
-
-          <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 font-mono flex justify-between">
-            <span>
-              ID: <strong className="text-slate-800 dark:text-slate-200">{username}</strong>
-            </span>
-            <span>
-              Pass: <strong className="text-slate-800 dark:text-slate-200">hospital123</strong>
             </span>
           </div>
         </form>
