@@ -19,18 +19,18 @@
   --border-strong: #cbd5e1;
 
   /* ResQGrid CAD tokens (Light Mode) */
-  --rg-bg: #f8fafc;
-  --rg-surface: #ffffff;
-  --rg-surface-2: #f1f5f9;
+  --rg-bg: #f1f5f9;
+  --rg-surface: rgba(255, 255, 255, 0.94);
+  --rg-surface-2: #f8fafc;
   --rg-surface-3: #e2e8f0;
   --rg-text: #0f172a;
   --rg-muted: #64748b;
   --rg-border: #cbd5e1;
   --rg-border-soft: #e2e8f0;
-  --rg-radius: 6px;
+  --rg-radius: 12px;
   --rg-display: 'Inter', system-ui, sans-serif;
-  --rg-ease: 180ms cubic-bezier(0.16, 1, 0.3, 1);
-  --rg-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --rg-ease: 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  --rg-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.04);
 
   /* Status and Brand Colors */
   --emergency-red: #e53935;
@@ -74,15 +74,15 @@ html.dark,
   --border-strong: #334155;
 
   /* ResQGrid CAD tokens (Dark Mode) */
-  --rg-bg: #070a10;
-  --rg-surface: #0e1420;
-  --rg-surface-2: #141c2c;
-  --rg-surface-3: #1c273c;
-  --rg-text: #e2e8f0;
+  --rg-bg: #050811;
+  --rg-surface: rgba(14, 21, 35, 0.88);
+  --rg-surface-2: rgba(21, 31, 50, 0.85);
+  --rg-surface-3: #1e293b;
+  --rg-text: #f1f5f9;
   --rg-muted: #94a3b8;
-  --rg-border: #222f46;
-  --rg-border-soft: #172030;
-  --rg-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --rg-border: rgba(56, 78, 112, 0.55);
+  --rg-border-soft: rgba(30, 41, 59, 0.7);
+  --rg-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
   --emergency-red-light: rgba(229, 57, 53, 0.12);
   --emergency-red-border: rgba(229, 57, 53, 0.35);
@@ -154,18 +154,21 @@ html.dark,
 .ops-app-bg {
   background-color: var(--rg-bg);
   background-image:
-    linear-gradient(180deg, rgba(91, 143, 212, 0.05), transparent 180px),
-    radial-gradient(ellipse at 0% 0%, rgba(210, 74, 74, 0.06), transparent 42%),
-    linear-gradient(rgba(39, 48, 68, 0.15) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(39, 48, 68, 0.15) 1px, transparent 1px);
-  background-size: auto, auto, 40px 40px, 40px 40px;
+    radial-gradient(ellipse 65% 40% at 10% 0%, rgba(229, 57, 53, 0.09), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 95% 5%, rgba(14, 165, 233, 0.09), transparent 55%),
+    radial-gradient(ellipse 50% 35% at 50% 100%, rgba(16, 185, 129, 0.05), transparent 60%),
+    linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: auto, auto, auto, 48px 48px, 48px 48px;
 }
 
 .ops-header,
 .cad-mast {
   background: var(--mast-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--rg-border);
-  box-shadow: inset 0 -1px 0 rgba(91, 143, 212, 0.12);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.16), inset 0 -1px 0 rgba(56, 189, 248, 0.14);
   color: var(--mast-text);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
@@ -189,15 +192,18 @@ html.dark,
 .ops-panel,
 .steel-frame {
   background-color: var(--rg-surface);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--rg-border);
   box-shadow: var(--rg-shadow);
   border-radius: var(--rg-radius);
-  transition: background-color 200ms ease, border-color 200ms ease;
+  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
 }
 
 .ops-panel-subtle {
   background-color: var(--rg-surface-2);
   border: 1px solid var(--rg-border-soft);
+  border-radius: calc(var(--rg-radius) - 3px);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
 
@@ -238,41 +244,52 @@ html.dark,
   font-family: var(--rg-display);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  padding: 7px 12px;
-  border-radius: var(--rg-radius);
-  transition: background-color var(--rg-ease), border-color var(--rg-ease), color var(--rg-ease);
+  padding: 8px 14px;
+  border-radius: 10px;
+  transition: all var(--rg-ease);
 }
 
 .ops-btn:hover {
   background: var(--btn-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+}
+
+.ops-btn:active {
+  transform: translateY(0);
 }
 
 .ops-btn-primary {
-  background: #8a2e2e;
-  border-color: #b03a3a;
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  border-color: rgba(248, 113, 113, 0.55);
   color: #fff;
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.35);
 }
 
 .ops-btn-primary:hover {
-  background: #a83838;
+  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
+  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.45);
 }
 
 .ops-btn-cyan {
-  background: #16343c;
-  border-color: #2a5c68;
-  color: #c7e8ef;
+  background: linear-gradient(135deg, #0891b2 0%, #0e7490 100%);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #f0f9ff;
+  box-shadow: 0 4px 14px rgba(8, 145, 178, 0.3);
 }
 
 .ops-btn-cyan:hover {
-  background: #1c4450;
+  background: linear-gradient(135deg, #06b6d4 0%, #0891b2 100%);
+  box-shadow: 0 6px 18px rgba(6, 182, 212, 0.4);
 }
 
 .ops-btn-amber {
-  background: #322410;
-  border-color: #6a4e1c;
-  color: #efd09a;
+  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fffbeb;
+  box-shadow: 0 4px 14px rgba(217, 119, 6, 0.25);
 }
 
 .ops-badge-red {
@@ -311,8 +328,9 @@ html.dark,
   display: inline-flex;
   background: var(--tabs-bg);
   border: 1px solid var(--rg-border);
-  padding: 2px;
-  border-radius: var(--rg-radius);
+  padding: 3px;
+  border-radius: 12px;
+  gap: 2px;
 }
 
 .seg-control button,
@@ -321,9 +339,10 @@ html.dark,
   background: transparent;
   color: var(--tab-inactive-text);
   font-family: var(--rg-display);
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  border-radius: calc(var(--rg-radius) - 2px);
+  border-radius: 9px;
   transition: all var(--rg-ease);
 }
 
@@ -333,16 +352,19 @@ html.dark,
   background: var(--tab-active-bg);
   color: var(--tab-active-text);
   border-color: var(--rg-border);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 .hud-meter {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 6px 10px;
+  padding: 7px 12px;
   border-left: 2px solid var(--rg-border);
+  background: var(--rg-surface-2);
+  border-radius: 0 8px 8px 0;
   min-width: 0;
+  transition: border-color var(--rg-ease), background-color var(--rg-ease);
 }
 
 .hud-meter .hud-k {

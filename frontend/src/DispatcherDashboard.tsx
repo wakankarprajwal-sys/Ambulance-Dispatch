@@ -1638,7 +1638,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
             </div>
 
             {/* Permanent Designated Map Container (Never unmounts or expands unexpectedly) */}
-            <div className="flex-1 h-[540px] xl:h-[760px] overflow-hidden mt-2 relative border border-resq-800">
+            <div className="flex-1 h-[540px] xl:h-[760px] rounded-xl overflow-hidden mt-2 relative border border-slate-700/60 shadow-inner">
               <PuneMap
                 height="100%"
                 ambulances={displayAmbulances}
