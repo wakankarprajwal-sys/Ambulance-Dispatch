@@ -463,7 +463,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
   const baseRouteRef    = useRef<google.maps.Polyline | null>(null);
   const trafficLinesRef = useRef<google.maps.Polyline[]>([]);
   const trafficLayerRef = useRef<google.maps.TrafficLayer | null>(null);
-  const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(true);
+  const [realtimeTrafficEnabled, setRealtimeTrafficEnabled] = useState(!minimalUI);
 
   // Predictive Heatmap state
   const [internalHeatmapEnabled] = useState(false);
@@ -537,9 +537,11 @@ export const PuneMap: React.FC<MapViewProps> = ({
     mapRef.current = map;
     infoWindowRef.current = new google.maps.InfoWindow();
 
-    // Enable Google Real-Time Traffic Layer
+    // Enable Google Real-Time Traffic Layer (disabled on Patient minimalUI map)
     const trafficLayer = new google.maps.TrafficLayer();
-    trafficLayer.setMap(map);
+    if (!minimalUI && realtimeTrafficEnabled) {
+      trafficLayer.setMap(map);
+    }
     trafficLayerRef.current = trafficLayer;
 
     // Draw Pune Service Area boundary polygon when scoped to Pune
@@ -572,8 +574,8 @@ export const PuneMap: React.FC<MapViewProps> = ({
   // Dynamically toggle real-time traffic layer
   useEffect(() => {
     if (!trafficLayerRef.current || !mapRef.current) return;
-    trafficLayerRef.current.setMap(realtimeTrafficEnabled ? mapRef.current : null);
-  }, [mapReady, realtimeTrafficEnabled]);
+    trafficLayerRef.current.setMap(!minimalUI && realtimeTrafficEnabled ? mapRef.current : null);
+  }, [mapReady, minimalUI, realtimeTrafficEnabled]);
 
   // ---- Heatmap: compute live Pune data when enabled ------------------------
   useEffect(() => {
