@@ -145,11 +145,62 @@ export const App: React.FC = () => {
     }
   };
 
+  const [hospitalAuth, setHospitalAuth] = useState<{ token: string; user: any } | null>(() => {
+    try {
+      const saved = localStorage.getItem('sanjivani_hospital_auth');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
+
+  // Dispatcher credentials
+  const [username, setUsername] = useState('dispatch');
+  const [password, setPassword] = useState('dispatch123');
+
+  // Driver credentials
+  const [driverUser, setDriverUser] = useState('driver_rahul');
+  const [driverPass, setDriverPass] = useState('driver123');
+
+  const [loginError, setLoginError] = useState('');
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
+
+  const handleHospitalLoginSuccess = (auth: { token: string; user: any }) => {
+    setHospitalAuth(auth);
+    try {
+      localStorage.setItem('sanjivani_hospital_auth', JSON.stringify(auth));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleHospitalLogout = () => {
+    setHospitalAuth(null);
+    try {
+      localStorage.removeItem('sanjivani_hospital_auth');
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     preloadMapsAPI();
     const onPopState = () => setActiveRoute(detectActiveRoute());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
   }, []);
 
   // If opening a secure location sharing SMS link, render dedicated recipient consent page
@@ -180,33 +231,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const [hospitalAuth, setHospitalAuth] = useState<{ token: string; user: any } | null>(() => {
-    try {
-      const saved = localStorage.getItem('sanjivani_hospital_auth');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  const handleHospitalLoginSuccess = (auth: { token: string; user: any }) => {
-    setHospitalAuth(auth);
-    try {
-      localStorage.setItem('sanjivani_hospital_auth', JSON.stringify(auth));
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleHospitalLogout = () => {
-    setHospitalAuth(null);
-    try {
-      localStorage.removeItem('sanjivani_hospital_auth');
-    } catch {
-      // ignore
-    }
-  };
-
   // Full-screen SereneCare-style split login for the Hospital ER Portal
   if (activeRoute === 'hospital' && !hospitalAuth) {
     return (
@@ -216,8 +240,6 @@ export const App: React.FC = () => {
     );
   }
 
-  const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
-
   // Full-screen split-screen login for the Dispatcher CAD Console
   if (activeRoute === 'dispatcher' && !authData) {
     return (
@@ -226,28 +248,6 @@ export const App: React.FC = () => {
       </AppErrorBoundary>
     );
   }
-
-  // Dispatcher credentials
-  const [username, setUsername] = useState('dispatch');
-  const [password, setPassword] = useState('dispatch123');
-
-  // Driver credentials
-  const [driverUser, setDriverUser] = useState('driver_rahul');
-  const [driverPass, setDriverPass] = useState('driver123');
-
-  const [loginError, setLoginError] = useState('');
-  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
 
   const handleDispatcherLogin = async (e: React.FormEvent) => {
     e.preventDefault();
