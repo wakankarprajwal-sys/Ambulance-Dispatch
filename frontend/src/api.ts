@@ -154,6 +154,47 @@ export const api = {
       body: JSON.stringify(credentials),
     }),
 
+  // Hospital ER Portal
+  getHospitalDirectory: () => safeFetch('/auth/hospital-directory'),
+
+  loginHospital: (credentials: { username: string; password: string }) =>
+    safeFetch('/auth/hospital-login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    }),
+
+  getHospitalMe: (token: string) =>
+    safeFetch('/hospitals/me', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  getHospitalIncoming: (token: string) =>
+    safeFetch('/hospitals/me/incoming', {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  updateHospitalBed: (token: string, data: { facility_name: string; available_beds: number; total_beds?: number }) =>
+    safeFetch('/hospitals/me/beds', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(data),
+    }),
+
+  updateHospitalStatus: (token: string, emergency_capable: boolean) =>
+    safeFetch('/hospitals/me/status', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ emergency_capable }),
+    }),
+
+  respondHospitalRequest: (token: string, reqId: string | number, action: 'ACCEPT' | 'DECLINE', reason?: string) =>
+    safeFetch(`/hospitals/me/requests/${reqId}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, reason: reason || '' }),
+    }),
+
   // Dispatcher & Staff
   getEmergencies: (token: string, filter?: string) =>
     safeFetch(`/emergencies${filter ? `?filter=${filter}` : ''}`, {

@@ -2,9 +2,9 @@ import re
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from app.database.session import get_db
-from app.models.entities import StaffUser, PatientAccount, DriverAccount, Driver
+from app.models.entities import StaffUser, PatientAccount, HospitalAccount, Hospital, DriverAccount, Driver
 from app.schemas.dtos import (
-    LoginRequest, DriverLoginRequest, PatientRegisterRequest, PatientLoginRequest, APIResponse
+    LoginRequest, DriverLoginRequest, PatientRegisterRequest, PatientLoginRequest, HospitalLoginRequest, APIResponse
 )
 from app.core.security import hash_password, verify_password, create_access_token, revoke_token
 from app.core.dependencies import get_current_user
@@ -31,6 +31,23 @@ def _ensure_demo_patient(db: Session) -> None:
             full_name="Aarav Sharma",
             password_hash=hash_password("patient123"),
         ))
+        db.commit()
+
+
+def _ensure_hospital_accounts(db: Session) -> None:
+    HospitalAccount.__table__.create(bind=db.get_bind(), checkfirst=True)
+    hospitals = db.query(Hospital).all()
+    created = False
+    for h in hospitals:
+        uname = f"hosp_{h.hospital_id.lower()}"
+        if not db.query(HospitalAccount).filter(HospitalAccount.username == uname).first():
+            db.add(HospitalAccount(
+                username=uname,
+                password_hash=hash_password("hospital123"),
+                hospital_id=h.id,
+            ))
+            created = True
+    if created:
         db.commit()
 
 @router.post("/login")
@@ -152,6 +169,58 @@ def patient_login(body: PatientLoginRequest, db: Session = Depends(get_db)):
             "phone": patient.phone,
             "name": patient.full_name,
         }
+    }
+
+
+@router.get("/hospital-directory")
+def hospital_directory(db: Session = Depends(get_db)):
+    _ensure_hospital_accounts(db)
+    hospitals = db.query(Hospital).all()
+    items = [
+        {
+            "id": h.id,
+            "hospital_id": h.hospital_id,
+            "name": h.name,
+            "username": f"hosp_{h.hospital_id.lower()}",
+        }
+        for h in hospitals
+    ]
+    return {"success": True, "message": f"{len(items)} hospitals available", "data": items}
+
+
+@router.post("/hospital-login")
+def hospital_login(body: HospitalLoginRequest, db: Session = Depends(get_db)):
+    _ensure_hospital_accounts(db)
+    uname = (body.username or "").strip().lower()
+    account = db.query(HospitalAccount).filter(HospitalAccount.username == uname).first()
+    if not account or not verify_password(body.password, account.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid hospital ID or password")
+
+    hosp = db.query(Hospital).filter(Hospital.id == account.hospital_id).first()
+    if not hosp:
+        raise HTTPException(status_code=404, detail="Hospital profile not found")
+
+    token = create_access_token(
+        subject=account.username,
+        role="HOSPITAL",
+        user_id=account.id,
+        additional_claims={
+            "hospital_id": hosp.id,
+            "hospital_code": hosp.hospital_id,
+            "name": hosp.name,
+        },
+    )
+    return {
+        "success": True,
+        "message": "Hospital login successful",
+        "data": {
+            "token": token,
+            "role": "HOSPITAL",
+            "username": account.username,
+            "hospital_id": hosp.id,
+            "hospital_code": hosp.hospital_id,
+            "name": hosp.name,
+        },
     }
 
 

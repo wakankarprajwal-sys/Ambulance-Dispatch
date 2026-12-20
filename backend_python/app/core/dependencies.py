@@ -34,6 +34,11 @@ def require_driver(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str
         raise HTTPException(status_code=403, detail="Forbidden — driver permission required")
     return user
 
+def require_hospital(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
+    if user.get("role") != "HOSPITAL":
+        raise HTTPException(status_code=403, detail="Forbidden — hospital permission required")
+    return user
+
 def optional_user(authorization: Optional[str] = Header(None)) -> Optional[Dict[str, Any]]:
     token = extract_bearer(authorization or "")
     if not token:

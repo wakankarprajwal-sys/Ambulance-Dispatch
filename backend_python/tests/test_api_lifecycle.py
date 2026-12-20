@@ -153,3 +153,56 @@ async def test_ai_triage():
         assert data["severity"] == "CRITICAL"
         assert data["emergency_type"] == "CARDIAC"
         assert data["recommended_unit"] == "ALS"
+
+@pytest.mark.asyncio
+async def test_hospital_portal_flow():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # 1. Directory lists seeded hospitals
+        dir_res = await client.get("/api/auth/hospital-directory")
+        assert dir_res.status_code == 200
+        directory = dir_res.json()["data"]
+        assert len(directory) > 0
+        h_user = directory[0]["username"]
+
+        # 2. Hospital Login
+        login_res = await client.post("/api/auth/hospital-login", json={
+            "username": h_user,
+            "password": "hospital123"
+        })
+        assert login_res.status_code == 200
+        h_token = login_res.json()["data"]["token"]
+        h_headers = {"Authorization": f"Bearer {h_token}"}
+
+        # 3. Profile & Incoming queue
+        me_res = await client.get("/api/hospitals/me", headers=h_headers)
+        assert me_res.status_code == 200
+        facs = me_res.json()["data"]["facilities"]
+        assert len(facs) > 0
+
+        inc_res = await client.get("/api/hospitals/me/incoming", headers=h_headers)
+        assert inc_res.status_code == 200
+        assert "incoming" in inc_res.json()["data"]
+
+        # 4. Update bed availability and restore
+        first_fac = facs[0]
+        target_avail = max(0, first_fac["available"] - 1)
+        bed_res = await client.patch("/api/hospitals/me/beds", headers=h_headers, json={
+            "facility_name": first_fac["facility"],
+            "available_beds": target_avail,
+            "total_beds": first_fac["total"]
+        })
+        assert bed_res.status_code == 200
+        assert bed_res.json()["data"]["available"] == target_avail
+
+        # Restore original bed count
+        await client.patch("/api/hospitals/me/beds", headers=h_headers, json={
+            "facility_name": first_fac["facility"],
+            "available_beds": first_fac["available"],
+            "total_beds": first_fac["total"]
+        })
+
+        # 5. Toggle ER diversion status and restore
+        st_res = await client.patch("/api/hospitals/me/status", headers=h_headers, json={"emergency_capable": False})
+        assert st_res.status_code == 200
+        assert st_res.json()["data"]["emergency_capable"] is False
+        await client.patch("/api/hospitals/me/status", headers=h_headers, json={"emergency_capable": True})

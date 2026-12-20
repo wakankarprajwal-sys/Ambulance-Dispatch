@@ -25,6 +25,22 @@ class PatientLoginRequest(BaseModel):
     phone: str
     password: str
 
+class HospitalLoginRequest(BaseModel):
+    username: str
+    password: str
+
+class HospitalBedUpdateRequest(BaseModel):
+    facility_name: str
+    available_beds: int
+    total_beds: Optional[int] = None
+
+class HospitalStatusUpdateRequest(BaseModel):
+    emergency_capable: bool
+
+class HospitalRequestAction(BaseModel):
+    action: str  # ACCEPT | DECLINE
+    reason: Optional[str] = ""
+
 # ── Emergency Schemas ────────────────────────────────────────────────────────
 class CreateEmergencyRequest(BaseModel):
     caller_name: Optional[str] = "Unknown Caller"

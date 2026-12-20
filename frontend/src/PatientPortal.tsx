@@ -64,7 +64,7 @@ export const PatientPortal: React.FC<{
   token?: string;
   patientUser?: { name?: string; phone?: string; user_id?: number };
   onPatientLogout?: () => void;
-  onNavigateRoute?: (route: 'patient' | 'dispatcher' | 'driver') => void;
+  onNavigateRoute?: (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => void;
 }> = ({ token, patientUser, onPatientLogout, onNavigateRoute }) => {
   const { toast } = useToast();
 
@@ -513,6 +513,13 @@ export const PatientPortal: React.FC<{
                   className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
                 >
                   Driver
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateRoute('hospital')}
+                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+                >
+                  Hospital
                 </button>
               </nav>
             )}

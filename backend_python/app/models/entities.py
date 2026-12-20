@@ -30,6 +30,18 @@ class PatientAccount(Base):
     password_hash = Column(String(255), nullable=False)
     created_at = Column(String(30), default=now_iso)
 
+# ── Hospital Account Model ────────────────────────────────────────────────────
+class HospitalAccount(Base):
+    __tablename__ = "hospital_accounts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    username = Column(String(50), unique=True, nullable=False, index=True)
+    password_hash = Column(String(255), nullable=False)
+    hospital_id = Column(Integer, ForeignKey("hospitals.id"), nullable=False)
+    created_at = Column(String(30), default=now_iso)
+
+    hospital = relationship("Hospital")
+
 # ── Driver Account Model ──────────────────────────────────────────────────────
 class DriverAccount(Base):
     __tablename__ = "driver_accounts"

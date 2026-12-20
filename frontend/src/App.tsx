@@ -3,8 +3,9 @@ import { api } from './api';
 import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
 import { DriverPortal } from './DriverPortal';
+import { HospitalPortal } from './HospitalPortal';
 import { LocationSharePage } from './LocationSharePage';
-import { Shield, Truck, Siren, LogOut } from 'lucide-react';
+import { Shield, Truck, Siren, Building2, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 
 function MissionClock() {
@@ -20,7 +21,7 @@ function MissionClock() {
   );
 }
 
-function detectActiveRoute(): 'share-location' | 'dispatcher' | 'driver' | 'patient' {
+function detectActiveRoute(): 'share-location' | 'dispatcher' | 'driver' | 'hospital' | 'patient' {
   if (typeof window === 'undefined') return 'patient';
 
   // When running inside the Capacitor native Android Driver app, always open driver portal
@@ -53,6 +54,15 @@ function detectActiveRoute(): 'share-location' | 'dispatcher' | 'driver' | 'pati
     mode === 'mdt'
   ) {
     return 'driver';
+  }
+  if (
+    pathname === 'hospital' ||
+    pathname === 'hospitals' ||
+    pathname === 'er' ||
+    mode === 'hospital' ||
+    mode === 'er'
+  ) {
+    return 'hospital';
   }
   return 'patient';
 }
@@ -101,7 +111,7 @@ class AppErrorBoundary extends React.Component<
 }
 
 export const App: React.FC = () => {
-  const [activeRoute, setActiveRoute] = useState<'share-location' | 'dispatcher' | 'driver' | 'patient'>(() =>
+  const [activeRoute, setActiveRoute] = useState<'share-location' | 'dispatcher' | 'driver' | 'hospital' | 'patient'>(() =>
     detectActiveRoute()
   );
 
@@ -138,7 +148,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigateToRoute = (route: 'patient' | 'dispatcher' | 'driver') => {
+  const navigateToRoute = (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => {
     const targetPath = route === 'patient' ? '/' : `/${route}`;
     if (window.location.pathname !== targetPath) {
       window.history.pushState({}, '', targetPath);
@@ -175,6 +185,33 @@ export const App: React.FC = () => {
       </AppErrorBoundary>
     );
   }
+
+  const [hospitalAuth, setHospitalAuth] = useState<{ token: string; user: any } | null>(() => {
+    try {
+      const saved = localStorage.getItem('sanjivani_hospital_auth');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const handleHospitalLoginSuccess = (auth: { token: string; user: any }) => {
+    setHospitalAuth(auth);
+    try {
+      localStorage.setItem('sanjivani_hospital_auth', JSON.stringify(auth));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleHospitalLogout = () => {
+    setHospitalAuth(null);
+    try {
+      localStorage.removeItem('sanjivani_hospital_auth');
+    } catch {
+      // ignore
+    }
+  };
 
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
 
@@ -247,12 +284,16 @@ export const App: React.FC = () => {
                 ? 'bg-gradient-to-tr from-slate-900 to-slate-700 shadow-slate-900/30'
                 : activeRoute === 'driver'
                 ? 'bg-gradient-to-tr from-teal-600 to-emerald-600 shadow-teal-600/30'
+                : activeRoute === 'hospital'
+                ? 'bg-gradient-to-tr from-emerald-600 to-teal-500 shadow-emerald-600/30'
                 : 'bg-gradient-to-tr from-[#E53935] to-rose-600 shadow-rose-600/30'
             }`}>
               {activeRoute === 'dispatcher' ? (
                 <Shield className="h-5 w-5 text-teal-400" />
               ) : activeRoute === 'driver' ? (
                 <Truck className="h-5 w-5 text-white" />
+              ) : activeRoute === 'hospital' ? (
+                <Building2 className="h-5 w-5 text-white" />
               ) : (
                 <Siren className="h-5 w-5 animate-pulse" />
               )}
@@ -273,7 +314,7 @@ export const App: React.FC = () => {
         <div className="flex items-center gap-2.5">
           {/* Quick Portal Switcher */}
           <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
-            {(['patient', 'dispatcher', 'driver'] as const).map((r) => (
+            {(['patient', 'dispatcher', 'driver', 'hospital'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -284,7 +325,7 @@ export const App: React.FC = () => {
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : 'Driver'}
+                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : r === 'driver' ? 'Driver' : 'Hospital'}
               </button>
             ))}
           </nav>
@@ -296,10 +337,10 @@ export const App: React.FC = () => {
 
           <ThemeToggle variant="pill" />
 
-          {/* Sign Out for Dispatcher / Driver if authenticated */}
-          {authData && (
+          {/* Sign Out for Dispatcher / Driver / Hospital if authenticated */}
+          {(authData || (activeRoute === 'hospital' && hospitalAuth)) && (
             <button
-              onClick={handleLogout}
+              onClick={activeRoute === 'hospital' ? handleHospitalLogout : handleLogout}
               className="touch-target-emergency flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 px-3 py-1.5 text-xs font-semibold border border-slate-300 dark:border-slate-700 transition cursor-pointer"
               title="Sign Out"
             >
@@ -358,6 +399,12 @@ export const App: React.FC = () => {
               hintLeft="driver_rahul"
               hintRight="driver123"
             />
+          ))}
+        {activeRoute === 'hospital' &&
+          (hospitalAuth ? (
+            <HospitalPortal token={hospitalAuth.token} onLogout={handleHospitalLogout} user={hospitalAuth.user} />
+          ) : (
+            <HospitalAuthScreen onSuccess={handleHospitalLoginSuccess} />
           ))}
       </main>
       </div>
@@ -441,12 +488,140 @@ function AuthScreen({
   );
 }
 
+function HospitalAuthScreen({
+  onSuccess,
+}: {
+  onSuccess: (auth: { token: string; user: any }) => void;
+}) {
+  const [directory, setDirectory] = useState<Array<{ id: number; hospital_id: string; name: string; username: string }>>([]);
+  const [username, setUsername] = useState('hosp_h01');
+  const [password, setPassword] = useState('hospital123');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    api.getHospitalDirectory()
+      .then((list: any) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setDirectory(list);
+          setUsername(list[0].username);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const res = await api.loginHospital({ username, password });
+      if (res?.token) {
+        onSuccess({ token: res.token, user: res });
+      } else {
+        setError('Invalid hospital ID or password');
+      }
+    } catch (err: any) {
+      setError(err?.payload?.detail || err?.message || 'Unable to sign in');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[calc(100vh-4rem)] flex items-center justify-center p-6 bg-slate-50 dark:bg-[#050811] transition-colors duration-200">
+      <div className="max-w-md w-full steel-frame p-8 space-y-6">
+        <div className="border-b border-slate-200 dark:border-slate-800 pb-5">
+          <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-600 dark:text-emerald-300 text-xs font-bold mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+            <span>Hospital ER Command</span>
+          </div>
+          <h2 className="text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">Hospital Sign-in</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+            Monitor incoming ambulances &amp; live ETAs, update bed availability, or divert requests when ER is full.
+          </p>
+        </div>
+
+        {error && (
+          <div className="text-xs bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-rose-800 dark:text-rose-200 p-3 rounded-xl font-medium">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {directory.length > 0 && (
+            <div>
+              <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+                Select Hospital
+              </label>
+              <select
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="ops-input h-12"
+              >
+                {directory.map((h) => (
+                  <option key={h.id} value={h.username}>
+                    {h.name} ({h.hospital_id})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+              Hospital Login ID
+            </label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className="ops-input h-12 font-mono"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs uppercase tracking-wider text-slate-700 dark:text-slate-300 font-bold mb-1.5">
+              Passcode
+            </label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="ops-input h-12 font-mono"
+              required
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full touch-target-emergency h-12 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm tracking-wide uppercase transition shadow-md shadow-emerald-600/25 mt-2 cursor-pointer"
+          >
+            {loading ? 'Signing in...' : 'Open ER Command Portal'}
+          </button>
+
+          <div className="p-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 rounded-xl text-[11px] text-slate-500 dark:text-slate-400 font-mono flex justify-between">
+            <span>
+              ID: <strong className="text-slate-800 dark:text-slate-200">{username}</strong>
+            </span>
+            <span>
+              Pass: <strong className="text-slate-800 dark:text-slate-200">hospital123</strong>
+            </span>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function PatientAuthScreen({
   onSuccess,
   onNavigateRoute,
 }: {
   onSuccess: (auth: { token: string; user: any }) => void;
-  onNavigateRoute: (route: 'patient' | 'dispatcher' | 'driver') => void;
+  onNavigateRoute: (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [phone, setPhone] = useState('9876543210');
@@ -490,7 +665,7 @@ function PatientAuthScreen({
 
         <div className="flex items-center gap-2.5">
           <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
-            {(['patient', 'dispatcher', 'driver'] as const).map((r) => (
+            {(['patient', 'dispatcher', 'driver', 'hospital'] as const).map((r) => (
               <button
                 key={r}
                 type="button"
@@ -501,7 +676,7 @@ function PatientAuthScreen({
                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : 'Driver'}
+                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : r === 'driver' ? 'Driver' : 'Hospital'}
               </button>
             ))}
           </nav>
