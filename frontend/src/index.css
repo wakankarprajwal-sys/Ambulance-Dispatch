@@ -9,39 +9,28 @@
 :root {
   --radius: 0.75rem;
 
-  /* ---------------- Brand Ocean Palette ---------------- */
-  --ocean-deep: #03045e;
-  --ocean-royal: #023e8a;
-  --ocean-trust: #0077b6;
-  --ocean-azure: #0096c7;
-  --ocean-cyan: #00b4d8;
-  --ocean-sky: #48cae4;
-  --ocean-ice: #90e0ef;
-  --ocean-mist: #ade8f4;
-  --ocean-frost: #caf0f8;
-
   /* ---------------- Light Mode Defaults ---------------- */
-  --bg-page: #f0f9fc;
+  --bg-page: #f8fafc;
   --bg-card: #ffffff;
-  --bg-card-subtle: #caf0f8;
-  --text-main: #03045e;
-  --text-muted: #0077b6;
-  --border-light: #ade8f4;
-  --border-strong: #90e0ef;
+  --bg-card-subtle: #f1f5f9;
+  --text-main: #0f172a;
+  --text-muted: #64748b;
+  --border-light: #e2e8f0;
+  --border-strong: #cbd5e1;
 
   /* ResQGrid CAD tokens (Light Mode) */
-  --rg-bg: #eef9fc;
-  --rg-surface: rgba(255, 255, 255, 0.94);
-  --rg-surface-2: rgba(202, 240, 248, 0.42);
-  --rg-surface-3: #ade8f4;
-  --rg-text: #03045e;
-  --rg-muted: #023e8a;
-  --rg-border: #90e0ef;
-  --rg-border-soft: #caf0f8;
-  --rg-radius: 12px;
+  --rg-bg: #f8fafc;
+  --rg-surface: #ffffff;
+  --rg-surface-2: #f1f5f9;
+  --rg-surface-3: #e2e8f0;
+  --rg-text: #0f172a;
+  --rg-muted: #64748b;
+  --rg-border: #cbd5e1;
+  --rg-border-soft: #e2e8f0;
+  --rg-radius: 6px;
   --rg-display: 'Inter', system-ui, sans-serif;
-  --rg-ease: 200ms cubic-bezier(0.16, 1, 0.3, 1);
-  --rg-shadow: 0 10px 30px -10px rgba(3, 4, 94, 0.14), 0 2px 6px rgba(0, 119, 182, 0.08);
+  --rg-ease: 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  --rg-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
 
   /* Status and Brand Colors */
   --emergency-red: #e53935;
@@ -50,73 +39,73 @@
   --emergency-red-border: #fecaca;
   --rg-red: #e53935;
 
-  --medical-teal: #0096c7;
-  --medical-teal-light: #caf0f8;
-  --medical-blue: #0077b6;
-  --medical-blue-light: #ade8f4;
+  --medical-teal: #0d9488;
+  --medical-teal-light: #f0fdfa;
+  --medical-blue: #0284c7;
+  --medical-blue-light: #f0f9ff;
 
   /* Component specific light overrides */
-  --mast-bg: rgba(255, 255, 255, 0.92);
-  --mast-text: #03045e;
+  --mast-bg: #ffffff;
+  --mast-text: #0f172a;
   --input-bg: #ffffff;
-  --input-text: #03045e;
-  --input-border: #90e0ef;
-  --tabs-bg: #caf0f8;
-  --tab-active-bg: #0077b6;
-  --tab-active-text: #ffffff;
-  --tab-inactive-text: #023e8a;
-  --btn-bg: #ade8f4;
-  --btn-text: #03045e;
-  --btn-hover: #90e0ef;
-  --scrollbar-track: #caf0f8;
-  --scrollbar-thumb: #48cae4;
-  --meter-val: #03045e;
+  --input-text: #0f172a;
+  --input-border: #cbd5e1;
+  --tabs-bg: #e2e8f0;
+  --tab-active-bg: #ffffff;
+  --tab-active-text: #0f172a;
+  --tab-inactive-text: #64748b;
+  --btn-bg: #e2e8f0;
+  --btn-text: #0f172a;
+  --btn-hover: #cbd5e1;
+  --scrollbar-track: #f1f5f9;
+  --scrollbar-thumb: #cbd5e1;
+  --meter-val: #0f172a;
 }
 
 /* ---------------- Dark Mode Overrides ---------------- */
 html.dark,
 [data-theme='dark'] {
-  --bg-page: #020526;
-  --bg-card: #030b3f;
-  --bg-card-subtle: #022b61;
-  --text-main: #caf0f8;
-  --text-muted: #90e0ef;
-  --border-light: rgba(0, 150, 199, 0.35);
-  --border-strong: rgba(0, 180, 216, 0.5);
+  --bg-page: #070a10;
+  --bg-card: #0e1420;
+  --bg-card-subtle: #141c2c;
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --border-light: #1e293b;
+  --border-strong: #334155;
 
   /* ResQGrid CAD tokens (Dark Mode) */
-  --rg-bg: #020420;
-  --rg-surface: rgba(3, 18, 66, 0.86);
-  --rg-surface-2: rgba(2, 62, 138, 0.36);
-  --rg-surface-3: rgba(0, 119, 182, 0.35);
-  --rg-text: #caf0f8;
-  --rg-muted: #90e0ef;
-  --rg-border: rgba(72, 202, 228, 0.28);
-  --rg-border-soft: rgba(0, 150, 199, 0.22);
-  --rg-shadow: 0 14px 36px -12px rgba(2, 4, 32, 0.82), inset 0 1px 0 rgba(144, 224, 239, 0.12);
+  --rg-bg: #070a10;
+  --rg-surface: #0e1420;
+  --rg-surface-2: #141c2c;
+  --rg-surface-3: #1c273c;
+  --rg-text: #e2e8f0;
+  --rg-muted: #94a3b8;
+  --rg-border: #222f46;
+  --rg-border-soft: #172030;
+  --rg-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 
-  --emergency-red-light: rgba(229, 57, 53, 0.14);
-  --emergency-red-border: rgba(229, 57, 53, 0.4);
+  --emergency-red-light: rgba(229, 57, 53, 0.12);
+  --emergency-red-border: rgba(229, 57, 53, 0.35);
 
-  --medical-teal-light: rgba(0, 180, 216, 0.14);
-  --medical-blue-light: rgba(0, 119, 182, 0.22);
+  --medical-teal-light: rgba(13, 148, 136, 0.12);
+  --medical-blue-light: rgba(2, 132, 199, 0.12);
 
   /* Component specific dark overrides */
-  --mast-bg: rgba(3, 4, 94, 0.82);
-  --mast-text: #caf0f8;
-  --input-bg: rgba(2, 12, 46, 0.9);
-  --input-text: #caf0f8;
-  --input-border: rgba(72, 202, 228, 0.32);
-  --tabs-bg: rgba(2, 12, 46, 0.78);
-  --tab-active-bg: linear-gradient(135deg, #0077b6 0%, #00b4d8 100%);
+  --mast-bg: #0a0f19;
+  --mast-text: #f8fafc;
+  --input-bg: #060910;
+  --input-text: #f1f5f9;
+  --input-border: #222f46;
+  --tabs-bg: #060910;
+  --tab-active-bg: #141c2c;
   --tab-active-text: #ffffff;
-  --tab-inactive-text: #90e0ef;
-  --btn-bg: rgba(2, 62, 138, 0.65);
-  --btn-text: #caf0f8;
-  --btn-hover: rgba(0, 119, 182, 0.85);
-  --scrollbar-track: #020420;
-  --scrollbar-thumb: #023e8a;
-  --meter-val: #48cae4;
+  --tab-inactive-text: #94a3b8;
+  --btn-bg: #141c2c;
+  --btn-text: #e2e8f0;
+  --btn-hover: #1e293c;
+  --scrollbar-track: #070a10;
+  --scrollbar-thumb: #222f46;
+  --meter-val: #f8fafc;
 }
 
 @layer base {
@@ -165,21 +154,18 @@ html.dark,
 .ops-app-bg {
   background-color: var(--rg-bg);
   background-image:
-    radial-gradient(ellipse 70% 45% at 0% 0%, rgba(2, 62, 138, 0.24), transparent 55%),
-    radial-gradient(ellipse 65% 45% at 100% 0%, rgba(0, 180, 216, 0.18), transparent 55%),
-    radial-gradient(ellipse 55% 40% at 50% 100%, rgba(0, 119, 182, 0.16), transparent 60%),
-    linear-gradient(rgba(72, 202, 228, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(72, 202, 228, 0.05) 1px, transparent 1px);
-  background-size: auto, auto, auto, 48px 48px, 48px 48px;
+    linear-gradient(180deg, rgba(91, 143, 212, 0.05), transparent 180px),
+    radial-gradient(ellipse at 0% 0%, rgba(210, 74, 74, 0.06), transparent 42%),
+    linear-gradient(rgba(39, 48, 68, 0.15) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(39, 48, 68, 0.15) 1px, transparent 1px);
+  background-size: auto, auto, 40px 40px, 40px 40px;
 }
 
 .ops-header,
 .cad-mast {
   background: var(--mast-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--rg-border);
-  box-shadow: 0 6px 24px rgba(3, 4, 94, 0.2), inset 0 -1px 0 rgba(72, 202, 228, 0.3);
+  box-shadow: inset 0 -1px 0 rgba(91, 143, 212, 0.12);
   color: var(--mast-text);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
@@ -203,18 +189,15 @@ html.dark,
 .ops-panel,
 .steel-frame {
   background-color: var(--rg-surface);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--rg-border);
   box-shadow: var(--rg-shadow);
   border-radius: var(--rg-radius);
-  transition: background-color 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+  transition: background-color 200ms ease, border-color 200ms ease;
 }
 
 .ops-panel-subtle {
   background-color: var(--rg-surface-2);
   border: 1px solid var(--rg-border-soft);
-  border-radius: calc(var(--rg-radius) - 3px);
   transition: background-color 200ms ease, border-color 200ms ease;
 }
 
@@ -240,8 +223,8 @@ html.dark,
 }
 
 .ops-input:focus {
-  border-color: #00b4d8;
-  box-shadow: 0 0 0 3px rgba(0, 180, 216, 0.25);
+  border-color: #5b8fd4;
+  box-shadow: 0 0 0 2px rgba(91, 143, 212, 0.18);
 }
 
 .ops-btn {
@@ -255,52 +238,41 @@ html.dark,
   font-family: var(--rg-display);
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  padding: 8px 14px;
-  border-radius: 10px;
-  transition: all var(--rg-ease);
+  padding: 7px 12px;
+  border-radius: var(--rg-radius);
+  transition: background-color var(--rg-ease), border-color var(--rg-ease), color var(--rg-ease);
 }
 
 .ops-btn:hover {
   background: var(--btn-hover);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
-}
-
-.ops-btn:active {
-  transform: translateY(0);
 }
 
 .ops-btn-primary {
-  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-  border-color: rgba(248, 113, 113, 0.55);
+  background: #8a2e2e;
+  border-color: #b03a3a;
   color: #fff;
-  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.35);
 }
 
 .ops-btn-primary:hover {
-  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
-  box-shadow: 0 6px 20px rgba(239, 68, 68, 0.45);
+  background: #a83838;
 }
 
 .ops-btn-cyan {
-  background: linear-gradient(135deg, #0077b6 0%, #00b4d8 100%);
-  border-color: rgba(144, 224, 239, 0.55);
-  color: #ffffff;
-  box-shadow: 0 4px 16px rgba(0, 180, 216, 0.35);
+  background: #16343c;
+  border-color: #2a5c68;
+  color: #c7e8ef;
 }
 
 .ops-btn-cyan:hover {
-  background: linear-gradient(135deg, #0096c7 0%, #48cae4 100%);
-  box-shadow: 0 6px 22px rgba(72, 202, 228, 0.45);
+  background: #1c4450;
 }
 
 .ops-btn-amber {
-  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
-  border-color: rgba(251, 191, 36, 0.45);
-  color: #fffbeb;
-  box-shadow: 0 4px 14px rgba(217, 119, 6, 0.25);
+  background: #322410;
+  border-color: #6a4e1c;
+  color: #efd09a;
 }
 
 .ops-badge-red {
@@ -339,9 +311,8 @@ html.dark,
   display: inline-flex;
   background: var(--tabs-bg);
   border: 1px solid var(--rg-border);
-  padding: 3px;
-  border-radius: 12px;
-  gap: 2px;
+  padding: 2px;
+  border-radius: var(--rg-radius);
 }
 
 .seg-control button,
@@ -350,10 +321,9 @@ html.dark,
   background: transparent;
   color: var(--tab-inactive-text);
   font-family: var(--rg-display);
-  font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  border-radius: 9px;
+  border-radius: calc(var(--rg-radius) - 2px);
   transition: all var(--rg-ease);
 }
 
@@ -363,19 +333,16 @@ html.dark,
   background: var(--tab-active-bg);
   color: var(--tab-active-text);
   border-color: var(--rg-border);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
 .hud-meter {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 7px 12px;
+  padding: 6px 10px;
   border-left: 2px solid var(--rg-border);
-  background: var(--rg-surface-2);
-  border-radius: 0 8px 8px 0;
   min-width: 0;
-  transition: border-color var(--rg-ease), background-color var(--rg-ease);
 }
 
 .hud-meter .hud-k {
