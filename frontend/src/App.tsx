@@ -148,14 +148,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const navigateToRoute = (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => {
-    const targetPath = route === 'patient' ? '/' : `/${route}`;
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, '', targetPath);
-    }
-    setActiveRoute(route);
-  };
-
   // If opening a secure location sharing SMS link, render dedicated recipient consent page
   if (activeRoute === 'share-location') {
     return (
@@ -174,12 +166,10 @@ export const App: React.FC = () => {
             token={patientAuth.token}
             patientUser={patientAuth.user}
             onPatientLogout={handlePatientLogout}
-            onNavigateRoute={navigateToRoute}
           />
         ) : (
           <PatientAuthScreen
             onSuccess={handlePatientLoginSuccess}
-            onNavigateRoute={navigateToRoute}
           />
         )}
       </AppErrorBoundary>
@@ -312,24 +302,6 @@ export const App: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {/* Quick Portal Switcher */}
-          <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
-            {(['patient', 'dispatcher', 'driver', 'hospital'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => navigateToRoute(r)}
-                className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
-                  activeRoute === r
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : r === 'driver' ? 'Driver' : 'Hospital'}
-              </button>
-            ))}
-          </nav>
-
           <div className="hidden lg:flex flex-col items-end pr-3 mr-1 border-r border-slate-200 dark:border-slate-800">
             <span className="text-[9px] uppercase tracking-wider text-slate-400 dark:text-slate-500 font-bold">CAD Clock</span>
             <MissionClock />
@@ -618,10 +590,8 @@ function HospitalAuthScreen({
 
 function PatientAuthScreen({
   onSuccess,
-  onNavigateRoute,
 }: {
   onSuccess: (auth: { token: string; user: any }) => void;
-  onNavigateRoute: (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => void;
 }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [phone, setPhone] = useState('9876543210');
@@ -664,22 +634,6 @@ function PatientAuthScreen({
         </div>
 
         <div className="flex items-center gap-2.5">
-          <nav className="hidden md:inline-flex items-center rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
-            {(['patient', 'dispatcher', 'driver', 'hospital'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => onNavigateRoute(r)}
-                className={`px-2.5 py-1 rounded-lg capitalize transition cursor-pointer ${
-                  r === 'patient'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {r === 'patient' ? 'Patient SOS' : r === 'dispatcher' ? 'Dispatcher' : r === 'driver' ? 'Driver' : 'Hospital'}
-              </button>
-            ))}
-          </nav>
           <ThemeToggle variant="pill" />
         </div>
       </header>

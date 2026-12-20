@@ -64,8 +64,7 @@ export const PatientPortal: React.FC<{
   token?: string;
   patientUser?: { name?: string; phone?: string; user_id?: number };
   onPatientLogout?: () => void;
-  onNavigateRoute?: (route: 'patient' | 'dispatcher' | 'driver' | 'hospital') => void;
-}> = ({ token, patientUser, onPatientLogout, onNavigateRoute }) => {
+}> = ({ token, patientUser, onPatientLogout }) => {
   const { toast } = useToast();
 
   // Zero-Internet Rural Offline Mode
@@ -495,34 +494,6 @@ export const PatientPortal: React.FC<{
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
-            {onNavigateRoute && (
-              <nav className="hidden md:inline-flex items-center rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-0.5 text-xs font-semibold">
-                <span className="px-3 py-1 rounded-full bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs">
-                  Patient SOS
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onNavigateRoute('dispatcher')}
-                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
-                >
-                  Dispatcher
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigateRoute('driver')}
-                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
-                >
-                  Driver
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigateRoute('hospital')}
-                  className="px-3 py-1 rounded-full text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
-                >
-                  Hospital
-                </button>
-              </nav>
-            )}
             <ThemeToggle variant="pill" />
             {patientUser && (
               <div className="hidden sm:flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
