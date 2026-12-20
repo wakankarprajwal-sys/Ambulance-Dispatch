@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api';
 import { PatientPortal } from './PatientPortal';
 import { DispatcherDashboard } from './DispatcherDashboard';
+import { DispatcherAuthScreen } from './DispatcherAuthScreen';
 import { DriverPortal } from './DriverPortal';
 import { HospitalPortal } from './HospitalPortal';
 import { HospitalAuthScreen } from './HospitalAuthScreen';
@@ -215,6 +216,15 @@ export const App: React.FC = () => {
 
   const [authData, setAuthData] = useState<{ token: string; user: any } | null>(null);
 
+  // Full-screen split-screen login for the Dispatcher CAD Console
+  if (activeRoute === 'dispatcher' && !authData) {
+    return (
+      <AppErrorBoundary>
+        <DispatcherAuthScreen onSuccess={setAuthData} />
+      </AppErrorBoundary>
+    );
+  }
+
   // Dispatcher credentials
   const [username, setUsername] = useState('dispatch');
   const [password, setPassword] = useState('dispatch123');
@@ -248,7 +258,7 @@ export const App: React.FC = () => {
         setLoginError('Invalid username or password');
       }
     } catch (err: any) {
-      setLoginError(err.message || 'Unable to connect to C++ backend server');
+      setLoginError(err.message || 'Unable to connect to backend server');
     }
   };
 
