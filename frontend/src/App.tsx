@@ -7,6 +7,7 @@ import { DriverPortal } from './DriverPortal';
 import { HospitalPortal } from './HospitalPortal';
 import { HospitalAuthScreen } from './HospitalAuthScreen';
 import { LocationSharePage } from './LocationSharePage';
+import { preloadMapsAPI } from './PuneMap';
 import { Shield, Truck, Siren, Building2, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 
@@ -145,6 +146,7 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    preloadMapsAPI();
     const onPopState = () => setActiveRoute(detectActiveRoute());
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);

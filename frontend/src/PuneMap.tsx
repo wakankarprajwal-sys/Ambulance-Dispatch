@@ -44,6 +44,11 @@ const hasValidKey = !!(GM_API_KEY && GM_API_KEY.trim() !== '' && GM_API_KEY !== 
 let mapsInitialised = false;
 let mapsReadyPromise: Promise<void> | null = null;
 
+export function preloadMapsAPI(): void {
+  if (!hasValidKey) return;
+  void loadMapsAPI().catch(() => {});
+}
+
 function loadMapsAPI(): Promise<void> {
   if (mapsReadyPromise) return mapsReadyPromise;
   mapsReadyPromise = (async () => {
@@ -52,7 +57,8 @@ function loadMapsAPI(): Promise<void> {
       mapsInitialised = true;
     }
     await importLibrary('maps');
-    await importLibrary('places');
+    // Load places in background so it never blocks map display
+    void importLibrary('places').catch(() => {});
   })();
   return mapsReadyPromise;
 }
