@@ -254,7 +254,7 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
       }
     };
     pollCalls();
-    const timer = window.setInterval(pollCalls, 10000);
+    const timer = window.setInterval(pollCalls, 4000);
     return () => {
       active = false;
       window.clearInterval(timer);
@@ -317,14 +317,37 @@ export const DispatcherDashboard: React.FC<{ token: string; onLogout: () => void
     void refreshData(true);
   };
 
-  // Real-time WebSocket listener for instant CAD sync (new emergencies, assignments, driver GPS)
+  // Real-time WebSocket listener for instant CAD sync (new emergencies, assignments, driver GPS, incoming calls)
   useEffect(() => {
     if (!token) return;
     let ws: WebSocket | null = null;
     try {
       const wsBase = getApiBaseUrl().replace(/\/api$/, '').replace(/^http/, 'ws');
       ws = new WebSocket(`${wsBase}/ws/dispatcher`);
-      ws.onmessage = () => {
+      ws.onmessage = (evt) => {
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg?.event === 'INCOMING_CALL' && msg.call) {
+            const c = msg.call;
+            setLiveRingingCall(c);
+            if (c.callId && !seenCallIdsRef.current.has(c.callId)) {
+              seenCallIdsRef.current.add(c.callId);
+              playEmergencyAlertSound();
+              toast({
+                type: 'info',
+                title: '📞 Incoming Call Ringing',
+                message: `Caller ${c.normalizedPhone || c.phone} is ringing — click Send Location SMS.`,
+              });
+            }
+            return;
+          }
+          if (msg?.event === 'CALL_DISMISSED') {
+            setLiveRingingCall((prev: any) => (prev?.callId === msg.callId ? null : prev));
+            return;
+          }
+        } catch {
+          // non-JSON message, fall through to refresh
+        }
         refreshDataRef.current();
       };
     } catch {

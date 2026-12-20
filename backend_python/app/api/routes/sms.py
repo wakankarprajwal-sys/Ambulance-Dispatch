@@ -10,6 +10,7 @@ from app.models.entities import LocationRequest, EmergencyRequest, now_iso
 from app.schemas.dtos import LocationRequestCreate, LocationConsentRequest, HelplineSimulateRequest, InboundSMSWebhookRequest
 from app.services.sms_service import sms_service
 from app.services.routing_service import routing_graph
+from app.websocket.connection_manager import ws_manager
 from app.core.dependencies import require_staff
 
 router = APIRouter(tags=["Helpline & SMS Location Sharing"])
@@ -60,7 +61,12 @@ async def receive_incoming_call(request: Request):
         if len(_incoming_calls) > 50:
             _incoming_calls.pop(0)
 
-    return {"success": True, **entry}
+    await ws_manager.broadcast(
+        {"event": "INCOMING_CALL", "call": entry},
+        "dispatcher",
+    )
+
+    return {"success": True, "message": "Incoming call registered", **entry}
 
 
 @router.get("/calls/recent")
@@ -71,7 +77,7 @@ def get_recent_calls(user: dict = Depends(require_staff)):
             c for c in reversed(_incoming_calls)
             if c["status"] == "RINGING" and (now_epoch - c["createdAtEpoch"]) <= 300
         ]
-    return {"success": True, "data": active}
+    return {"success": True, "message": f"{len(active)} active calls", "data": active}
 
 
 @router.post("/calls/{call_id}/dismiss")
@@ -84,11 +90,19 @@ async def dismiss_incoming_call(call_id: str, request: Request, user: dict = Dep
     except Exception:
         pass
 
+    found = False
     with _incoming_calls_lock:
         for c in _incoming_calls:
             if c["callId"] == call_id:
                 c["status"] = new_status
-                return {"success": True, "callId": call_id, "status": new_status}
+                found = True
+                break
+    if found:
+        await ws_manager.broadcast(
+            {"event": "CALL_DISMISSED", "callId": call_id, "status": new_status},
+            "dispatcher",
+        )
+        return {"success": True, "callId": call_id, "status": new_status}
     raise HTTPException(status_code=404, detail="Call not found")
 
 @router.get("/helpline/config")
