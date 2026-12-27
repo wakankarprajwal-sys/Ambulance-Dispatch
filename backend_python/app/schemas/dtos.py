@@ -84,6 +84,18 @@ class AssignRequest(BaseModel):
     green_corridor: bool = False
     require_icu: Optional[bool] = False
 
+
+class FastestAmbulanceDispatchRequest(BaseModel):
+    patient_node: Optional[str] = None
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    patient_name: Optional[str] = "Emergency Caller"
+    severity: Optional[str] = "HIGH"
+    emergency_type: Optional[str] = "MEDICAL"
+    green_corridor: bool = False
+    require_icu: bool = False
+    top_k: int = 3
+
 # ── Ambulance & Driver Schemas ───────────────────────────────────────────────
 class AmbulanceStatusRequest(BaseModel):
     status: str

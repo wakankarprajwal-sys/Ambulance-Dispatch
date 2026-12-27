@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     MAX_AMBULANCE_ETA_SEC: float = Field(default=900.0, env="MAX_AMBULANCE_ETA_SEC")
     ORPHAN_RESERVATION_THRESHOLD_SEC: int = Field(default=60, env="ORPHAN_RESERVATION_THRESHOLD_SEC")
 
+    # Idempotency Store
+    IDEMPOTENCY_TTL_SEC: int = Field(default=300, env="IDEMPOTENCY_TTL_SEC")
+
     class Config:
         env_file = ".env"
         extra = "allow"

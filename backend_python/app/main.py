@@ -12,6 +12,7 @@ from app.core.middleware import RateLimitMiddleware, RequestLoggingMiddleware, T
 from app.database.session import engine, Base, IS_SQLITE, SessionLocal, init_sqlite_wal
 from app.models.entities import Ambulance
 from app.services.assignment_service import AssignmentService
+from app.services import idempotency_service
 from app.services.routing_service import routing_graph
 from app.websocket.connection_manager import ws_manager
 
@@ -43,6 +44,7 @@ async def lifespan(app: FastAPI):
             released = AssignmentService.release_orphaned_reservations(recovery_db)
             if released:
                 print(f"[ResQGrid] Released orphaned reservations on startup: {released}")
+            idempotency_service.prune_expired(recovery_db)
         finally:
             recovery_db.close()
     except Exception as e:

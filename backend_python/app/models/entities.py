@@ -227,6 +227,19 @@ class LocationRequest(Base):
     created_by = Column(String(50), default="DISPATCHER")
 
 
+# ── Idempotency Key Store Model ───────────────────────────────────────────────
+class IdempotencyKey(Base):
+    __tablename__ = "idempotency_keys"
+
+    key = Column(String(128), primary_key=True)
+    request_hash = Column(String(64), nullable=False)
+    status = Column(String(20), nullable=False, default="in_progress")
+    response_status_code = Column(Integer, nullable=True)
+    response_body = Column(Text, nullable=True)
+    created_at = Column(Float, nullable=False)
+    expires_at = Column(Float, nullable=False, index=True)
+
+
 # ── SMS Notification Log Model (Deduplication & Safe Audit) ──────────────────
 class SmsNotification(Base):
     __tablename__ = "sms_notifications"

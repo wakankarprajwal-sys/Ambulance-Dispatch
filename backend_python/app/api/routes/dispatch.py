@@ -1,12 +1,15 @@
+import secrets
+import time
 from typing import Optional
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.database.session import get_db
-from app.models.entities import EmergencyRequest, Ambulance, Hospital
-from app.schemas.dtos import AssignRequest
+from app.models.entities import EmergencyRequest, Ambulance, Hospital, now_iso
+from app.schemas.dtos import AssignRequest, FastestAmbulanceDispatchRequest
+from app.services import idempotency_service
 from app.services.dispatch_service import dispatch_service
 from app.services.hospital_service import hospital_service
 from app.services.assignment_service import assignment_service
@@ -103,6 +106,167 @@ async def fastest_ambulance(
             "candidates": results,
         },
     }
+
+
+@router.post("/fastest-ambulance")
+async def dispatch_fastest_ambulance(
+    body: FastestAmbulanceDispatchRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+):
+    """
+    Atomically finds and dispatches the fastest-ETA ambulance using Reverse Dijkstra
+    with optional `Idempotency-Key` deduplication to prevent double dispatches.
+    """
+    clean_key = idempotency_key.strip() if idempotency_key else None
+    req_hash = idempotency_service.compute_request_hash(body.model_dump())
+
+    if clean_key:
+        state, replay_data = await run_in_threadpool(
+            idempotency_service.acquire_key, db, clean_key, req_hash
+        )
+        if state == "replay" and replay_data is not None:
+            code, payload = replay_data
+            return JSONResponse(
+                status_code=code,
+                content=payload,
+                headers={"X-Idempotent-Replay": "true"},
+            )
+        if state == "conflict":
+            return JSONResponse(
+                status_code=422,
+                content={
+                    "error": "idempotency_conflict",
+                    "message": "Idempotency-Key was already used with a different request payload.",
+                },
+            )
+        if state == "in_progress":
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "error": "idempotency_in_progress",
+                    "message": "A dispatch request with this Idempotency-Key is already in progress.",
+                },
+            )
+
+    def _run_dispatch():
+        target = body.patient_node
+        if not target:
+            if body.lat is not None and body.lng is not None:
+                target = routing_graph.find_nearest_node(body.lat, body.lng)
+            else:
+                target = "N01"
+
+        node_obj = routing_graph.nodes.get(target)
+        p_lat = body.lat if body.lat is not None else (node_obj.latitude if node_obj else 18.5204)
+        p_lng = body.lng if body.lng is not None else (node_obj.longitude if node_obj else 73.8567)
+
+        available = db.query(Ambulance).filter(Ambulance.status == "AVAILABLE").all()
+        node_to_ambs = {}
+        for amb in available:
+            node = amb.current_node or routing_graph.find_nearest_node(amb.current_lat, amb.current_lng)
+            node_to_ambs.setdefault(node, []).append(amb)
+
+        matches = routing_graph.reverse_dijkstra_top_k(
+            patient_node=target,
+            ambulance_nodes=node_to_ambs,
+            k=max(1, min(body.top_k, 10)),
+            green_corridor=body.green_corridor,
+        )
+
+        if not matches or matches[0].eta_sec > settings.MAX_AMBULANCE_ETA_SEC:
+            reason = "no_available_ambulance" if not matches else "eta_exceeds_threshold"
+            fallback = dispatch_service.build_fallback_payload(
+                db=db,
+                patient_node=target,
+                reason=reason,
+                green_corridor=body.green_corridor,
+                require_icu=body.require_icu,
+            )
+            return 202, {
+                "success": True,
+                "message": "Fallback transport options recommended",
+                "data": {"patient_node": target, "green_corridor": body.green_corridor, **fallback},
+            }
+
+        eid = f"EMS-{int(time.time()) % 100000:05d}-{secrets.token_hex(3).upper()}"
+        req = EmergencyRequest(
+            emergency_id=eid,
+            patient_name=body.patient_name or "Emergency Caller",
+            latitude=p_lat,
+            longitude=p_lng,
+            nearest_node=target,
+            emergency_type=body.emergency_type or "MEDICAL",
+            severity=body.severity or "HIGH",
+            status="AWAITING_DISPATCH",
+            source="AUTO_API",
+            created_at=now_iso(),
+        )
+        db.add(req)
+        db.commit()
+        db.refresh(req)
+
+        candidates = [
+            {
+                "ambulance_id": m.ambulance.id,
+                "ambulance_code": m.ambulance.ambulance_id,
+                "eta_sec": round(m.eta_sec, 1),
+                "eta_minutes": round(m.eta_sec / 60.0, 1),
+                "distance_km": round(m.distance_km, 2),
+                "route_path": m.path,
+                "green_corridor": body.green_corridor,
+            }
+            for m in matches
+        ]
+        claimed = assignment_service.claim_fastest_available(
+            db=db,
+            request_id=req.id,
+            candidates=candidates,
+            hospital_id=None,
+            assigned_by="AUTO_DISPATCH",
+        )
+        if not claimed:
+            fallback = dispatch_service.build_fallback_payload(
+                db=db,
+                patient_node=target,
+                reason="no_available_ambulance",
+                green_corridor=body.green_corridor,
+                require_icu=body.require_icu,
+            )
+            return 202, {
+                "success": True,
+                "message": "Fallback transport options recommended",
+                "data": {"patient_node": target, "emergency_id": eid, **fallback},
+            }
+
+        return 200, {
+            "success": True,
+            "message": "Fastest ambulance dispatched",
+            "data": {
+                "dispatch_status": "ambulance_dispatched",
+                "emergency_id": eid,
+                "request_id": req.id,
+                "patient_node": target,
+                "ambulance_code": claimed["ambulance_code"],
+                "eta_sec": claimed["eta_sec"],
+                "eta_minutes": claimed["eta_minutes"],
+                "distance_km": claimed["distance_km"],
+                "route_path": claimed["route_path"],
+                "green_corridor": body.green_corridor,
+            },
+        }
+
+    try:
+        status_code, response_body = await run_in_threadpool(_run_dispatch)
+        if clean_key:
+            await run_in_threadpool(
+                idempotency_service.complete_key, db, clean_key, status_code, response_body
+            )
+        return JSONResponse(status_code=status_code, content=response_body)
+    except BaseException:
+        if clean_key:
+            await run_in_threadpool(idempotency_service.release_key, db, clean_key)
+        raise
 
 
 @router.get("/recommend/{req_id}")
