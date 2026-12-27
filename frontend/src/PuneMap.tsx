@@ -20,8 +20,57 @@ import { getHospitalBedSummary } from './hospitalData';
 import type { TrafficSegment } from './trafficRoutingService';
 import { useTheme } from './ThemeContext';
 
-const STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
-const STYLE_DARK = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
+const STYLE_LIGHT: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    'carto-voyager': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+        'https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors © CARTO',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-voyager-layer',
+      type: 'raster',
+      source: 'carto-voyager',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+  ],
+};
+
+const STYLE_DARK: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    'carto-dark': {
+      type: 'raster',
+      tiles: [
+        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+        'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
+      ],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors © CARTO',
+    },
+  },
+  layers: [
+    {
+      id: 'carto-dark-layer',
+      type: 'raster',
+      source: 'carto-dark',
+      minzoom: 0,
+      maxzoom: 20,
+    },
+  ],
+};
 
 /** Kept as a no-op export for compatibility with callers that pre-warm the map API. */
 export function preloadMapsAPI(): void {
@@ -318,7 +367,10 @@ export const PuneMap: React.FC<MapViewProps> = ({
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: isDark ? STYLE_DARK : STYLE_LIGHT,
-      center: toLngLat(center[0], center[1]),
+      center:
+        Array.isArray(center) && Number.isFinite(center[0]) && Number.isFinite(center[1])
+          ? toLngLat(center[0], center[1])
+          : [73.8567, 18.5204],
       zoom,
       attributionControl: { compact: true },
       ...(puneOnlyBounds
@@ -337,14 +389,28 @@ export const PuneMap: React.FC<MapViewProps> = ({
 
     popupRef.current = new maplibregl.Popup({ offset: 16, closeButton: true });
 
+    map.on('error', (e) => {
+      console.error('[PuneMap] MapLibre error:', e?.error || e);
+    });
+
     map.on('load', () => {
+      map.resize();
       setMapReady(true);
       setStyleVersion((v) => v + 1);
     });
 
     map.on('style.load', () => {
+      map.resize();
       setStyleVersion((v) => v + 1);
     });
+
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && containerRef.current
+        ? new ResizeObserver(() => map.resize())
+        : null;
+    if (resizeObserver && containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
 
     map.on('click', async (e: maplibregl.MapMouseEvent) => {
       if (!onLocationSelect) return;
@@ -361,6 +427,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
     mapRef.current = map;
 
     return () => {
+      resizeObserver?.disconnect();
       ambMarkersRef.current.forEach((m) => m.remove());
       ambMarkersRef.current.clear();
       hospMarkersRef.current.forEach((m) => m.remove());
@@ -758,9 +825,19 @@ export const PuneMap: React.FC<MapViewProps> = ({
     handleFitRoute();
   }, [mapReady, autoFitRouteTrigger, handleFitRoute]);
 
+  const explicitHeight = height && height !== '100%' ? height : '100%';
+  const minHeight = height && height !== '100%' ? height : '360px';
+
   return (
-    <div className="relative w-full overflow-hidden rounded-lg" style={{ height }}>
-      <div ref={containerRef} className="w-full h-full" />
+    <div
+      className="relative w-full overflow-hidden rounded-lg bg-slate-200 dark:bg-slate-900"
+      style={{ height: explicitHeight, minHeight }}
+    >
+      <div
+        ref={containerRef}
+        className="w-full h-full"
+        style={{ width: '100%', height: '100%', minHeight }}
+      />
 
       {selectedLocation && isSelectedInside === false && (
         <div className="absolute top-2 left-1/2 -translate-x-1/2 z-[1000] bg-amber-950/90 border border-amber-500/60 text-amber-200 px-3 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1.5 shadow-lg">
