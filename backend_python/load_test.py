@@ -53,7 +53,9 @@ async def fire_concurrent_requests(base_url: str, inprocess: bool, total: int = 
                 endpoint = f"/api/dispatch/fastest-ambulance?patient_node=N01&green_corridor={green}&top_k=3"
             t0 = time.perf_counter()
             try:
-                resp = await client.get(endpoint)
+                # Spread across realistic client IPs so per-IP rate limiting does not falsely throttle load test
+                headers = {"X-Forwarded-For": f"10.0.0.{(i % 25) + 1}"}
+                resp = await client.get(endpoint, headers=headers)
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 latencies_ms.append(elapsed_ms)
                 status_counts[resp.status_code] = status_counts.get(resp.status_code, 0) + 1

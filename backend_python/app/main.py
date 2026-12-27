@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
+from app.core.middleware import RateLimitMiddleware, TimeoutMiddleware
 from app.database.session import engine, Base, init_sqlite_wal
 from app.services.routing_service import routing_graph
 from app.websocket.connection_manager import ws_manager
@@ -48,7 +49,10 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Middleware
+# Middleware order (added last runs first / outermost):
+# CORSMiddleware -> RateLimitMiddleware -> TimeoutMiddleware -> Route Handler
+app.add_middleware(TimeoutMiddleware)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

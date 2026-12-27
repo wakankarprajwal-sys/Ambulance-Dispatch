@@ -37,6 +37,16 @@ class Settings(BaseSettings):
     # Google Maps
     GOOGLE_MAPS_API_KEY: Optional[str] = Field(default=None, env="GOOGLE_MAPS_API_KEY")
 
+    # Rate Limiting (Emergency-Aware, configurable via env)
+    RATE_LIMIT_ENABLED: bool = Field(default=True, env="RATE_LIMIT_ENABLED")
+    RATE_LIMIT_DISPATCH_PER_MIN: int = Field(default=30, env="RATE_LIMIT_DISPATCH_PER_MIN")
+    RATE_LIMIT_READ_PER_MIN: int = Field(default=120, env="RATE_LIMIT_READ_PER_MIN")
+    RATE_LIMIT_STAFF_PER_MIN: int = Field(default=600, env="RATE_LIMIT_STAFF_PER_MIN")
+
+    # Graceful Request Timeouts (seconds, configurable via env)
+    TIMEOUT_DISPATCH_SEC: float = Field(default=5.0, env="TIMEOUT_DISPATCH_SEC")
+    TIMEOUT_READ_SEC: float = Field(default=3.0, env="TIMEOUT_READ_SEC")
+
     class Config:
         env_file = ".env"
         extra = "allow"
