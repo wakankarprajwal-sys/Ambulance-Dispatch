@@ -69,7 +69,7 @@ def begin_immediate(db: Session) -> Generator[Session, None, None]:
     try:
         yield db
         db.commit()
-    except Exception:
+    except BaseException:
         db.rollback()
         raise
 

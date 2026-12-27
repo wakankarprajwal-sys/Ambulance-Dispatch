@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     TIMEOUT_DISPATCH_SEC: float = Field(default=5.0, env="TIMEOUT_DISPATCH_SEC")
     TIMEOUT_READ_SEC: float = Field(default=3.0, env="TIMEOUT_READ_SEC")
 
+    # Fallback & Orphan Recovery
+    MAX_AMBULANCE_ETA_SEC: float = Field(default=900.0, env="MAX_AMBULANCE_ETA_SEC")
+    ORPHAN_RESERVATION_THRESHOLD_SEC: int = Field(default=60, env="ORPHAN_RESERVATION_THRESHOLD_SEC")
+
     class Config:
         env_file = ".env"
         extra = "allow"

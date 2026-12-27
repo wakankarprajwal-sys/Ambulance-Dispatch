@@ -1,7 +1,9 @@
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
+from app.core.config import settings
 from app.database.session import get_db
 from app.models.entities import EmergencyRequest, Ambulance, Hospital
 from app.schemas.dtos import AssignRequest
@@ -67,12 +69,37 @@ async def fastest_ambulance(
         ]
 
     target_node, results = await run_in_threadpool(_compute)
+    max_eta = settings.MAX_AMBULANCE_ETA_SEC
+    if not results or results[0]["eta_sec"] > max_eta:
+        reason = "no_available_ambulance" if not results else "eta_exceeds_threshold"
+        fallback = await run_in_threadpool(
+            dispatch_service.build_fallback_payload,
+            db,
+            target_node,
+            reason,
+            green_corridor,
+            False,
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "success": True,
+                "message": "Fallback transport options recommended",
+                "data": {
+                    "patient_node": target_node,
+                    "green_corridor": green_corridor,
+                    "candidates": results,
+                    **fallback,
+                },
+            },
+        )
     return {
         "success": True,
         "message": f"Found {len(results)} fastest available ambulances",
         "data": {
             "patient_node": target_node,
             "green_corridor": green_corridor,
+            "dispatch_status": "ambulance_available",
             "candidates": results,
         },
     }
@@ -98,12 +125,24 @@ def get_recommendation(
     )
     top_hospital = hospital_candidates[0] if hospital_candidates else None
     top_amb = candidates[0] if candidates else None
+    fallback = None
+    if not candidates or (top_amb and top_amb.get("eta_sec", 0.0) > settings.MAX_AMBULANCE_ETA_SEC):
+        reason = "no_available_ambulance" if not candidates else "eta_exceeds_threshold"
+        fallback = dispatch_service.build_fallback_payload(
+            db=db,
+            patient_node=e.nearest_node or routing_graph.find_nearest_node(e.latitude, e.longitude),
+            reason=reason,
+            green_corridor=green_corridor,
+            require_icu=require_icu,
+        )
 
     return {
         "success": True,
         "message": f"Found {len(candidates)} available ambulances and {len(hospital_candidates)} suitable hospitals",
         "data": {
             "found": len(candidates) > 0,
+            "dispatch_status": fallback["dispatch_status"] if fallback else "ambulance_available",
+            "fallback": fallback,
             "emergency_id": e.emergency_id,
             "severity": e.severity,
             "target_node": e.nearest_node,

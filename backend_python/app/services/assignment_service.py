@@ -1,8 +1,10 @@
 import json
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
+from app.core.config import settings
 from app.core.logging_config import sanjivani_logger
 from app.database.session import begin_immediate
 from app.models.entities import (
@@ -163,6 +165,74 @@ class AssignmentService:
             },
         )
         return None
+
+    @staticmethod
+    def release_orphaned_reservations(
+        db: Session,
+        threshold_sec: Optional[int] = None,
+    ) -> List[str]:
+        """
+        Releases stale/orphaned PENDING_ACK or unacknowledged ASSIGNED reservations
+        older than `threshold_sec` back to AVAILABLE, frees any locked ER bed,
+        and emits a `reservation_rolled_back` structured JSON log event.
+        """
+        max_age = threshold_sec if threshold_sec is not None else settings.ORPHAN_RESERVATION_THRESHOLD_SEC
+        now_dt = datetime.now(timezone.utc)
+        released_codes: List[str] = []
+
+        stale_requests = (
+            db.query(EmergencyRequest)
+            .filter(EmergencyRequest.status.in_(("PENDING_ACK", "ASSIGNED")))
+            .all()
+        )
+        with begin_immediate(db):
+            for req in stale_requests:
+                if not req.assigned_at:
+                    continue
+                try:
+                    assigned_dt = datetime.fromisoformat(req.assigned_at.replace("Z", "+00:00"))
+                    if assigned_dt.tzinfo is None:
+                        assigned_dt = assigned_dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    continue
+                age_sec = (now_dt - assigned_dt).total_seconds()
+                if age_sec < max_age:
+                    continue
+
+                # Only auto-release PENDING_ACK or unacknowledged ASSIGNED with no active driver progress
+                if req.status == "PENDING_ACK" or (req.status == "ASSIGNED" and req.assigned_ambulance_id):
+                    amb = db.query(Ambulance).filter(Ambulance.id == req.assigned_ambulance_id).first()
+                    if amb and amb.status in ("ASSIGNED", "DISPATCHED", "PENDING_ACK"):
+                        amb.status = "AVAILABLE"
+                        if amb.driver:
+                            amb.driver.status = "AVAILABLE"
+                        released_codes.append(amb.ambulance_id)
+                        if req.assigned_hospital_id:
+                            AssignmentService.release_hospital_bed(
+                                db, req.emergency_id, req.assigned_hospital_id, "ORPHAN_RECOVERY"
+                            )
+                        req.status = "AWAITING_DISPATCH"
+                        req.assigned_ambulance_id = None
+                        req.assigned_at = None
+                        db.add(TripStatusHistory(
+                            emergency_id=req.emergency_id,
+                            request_id=req.id,
+                            status="AWAITING_DISPATCH",
+                            note=f"Orphaned reservation released after {int(age_sec)}s timeout",
+                            updated_by="ORPHAN_RECOVERY",
+                            timestamp=now_iso(),
+                        ))
+                        sanjivani_logger.warning(
+                            "reservation_rolled_back",
+                            extra={
+                                "event": "reservation_rolled_back",
+                                "ambulance_id": amb.ambulance_id,
+                                "eta_sec": None,
+                                "green_corridor": False,
+                                "age_sec": round(age_sec, 1),
+                            },
+                        )
+        return released_codes
 
     @staticmethod
     def lock_hospital_bed(db: Session, emergency_id: str, hospital_id: int, performed_by: str = "SYSTEM") -> Optional[str]:

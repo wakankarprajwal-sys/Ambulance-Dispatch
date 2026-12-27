@@ -2,15 +2,16 @@ import os
 import time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from app.core.config import settings
-from app.core.logging_config import configure_logging
+from app.core.logging_config import configure_logging, sanjivani_logger
 from app.core.middleware import RateLimitMiddleware, RequestLoggingMiddleware, TimeoutMiddleware
 from app.database.session import engine, Base, IS_SQLITE, SessionLocal, init_sqlite_wal
 from app.models.entities import Ambulance
+from app.services.assignment_service import AssignmentService
 from app.services.routing_service import routing_graph
 from app.websocket.connection_manager import ws_manager
 
@@ -35,6 +36,17 @@ async def lifespan(app: FastAPI):
     wal_info = init_sqlite_wal()
     print(f"[ResQGrid] SQLite concurrency config: {wal_info}")
     print(f"[ResQGrid] Pune road graph loaded in memory: {len(routing_graph.nodes)} nodes")
+    # Release any orphaned reservations left over from an ungraceful shutdown
+    try:
+        recovery_db = SessionLocal()
+        try:
+            released = AssignmentService.release_orphaned_reservations(recovery_db)
+            if released:
+                print(f"[ResQGrid] Released orphaned reservations on startup: {released}")
+        finally:
+            recovery_db.close()
+    except Exception as e:
+        print(f"[ResQGrid] Orphan recovery check skipped: {e}")
     try:
         from database import Database
         from seeder import seed_database
@@ -69,6 +81,30 @@ app.add_middleware(
     allow_headers=["*"]
 )
 app.add_middleware(RequestLoggingMiddleware)
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    sanjivani_logger.error(
+        "unhandled_server_error",
+        extra={
+            "event": "unhandled_server_error",
+            "method": request.method,
+            "path": request.url.path,
+            "exc_type": type(exc).__name__,
+        },
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "internal_server_error",
+            "message": (
+                "An unexpected server error occurred. No dispatch was confirmed. "
+                "Please retry or dial 112 / 108 directly in an emergency."
+            ),
+            "emergency_fallback": "112 / 108",
+        },
+    )
+
 
 # Include all API route modules under /api
 api_prefix = settings.API_PREFIX
