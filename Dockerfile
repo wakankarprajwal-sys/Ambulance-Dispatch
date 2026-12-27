@@ -21,4 +21,7 @@ RUN mkdir -p /app/data
 
 EXPOSE 8080
 
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers ${UVICORN_WORKERS:-4} --limit-concurrency 256 --backlog 2048"]
+# Default to 1 worker because ws_manager, SlidingWindowRateLimiter, ACTIVE_TOKENS,
+# and _incoming_calls are currently in-memory per process.
+# Increase UVICORN_WORKERS only after migrating those stores to Redis.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080} --workers ${UVICORN_WORKERS:-1} --limit-concurrency 256 --backlog 2048"]

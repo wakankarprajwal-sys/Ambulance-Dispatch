@@ -1,8 +1,10 @@
+import asyncio
 import os
 import time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -61,8 +63,34 @@ async def lifespan(app: FastAPI):
             d.execute("UPDATE drivers SET status='AVAILABLE' WHERE status IS NULL OR status='';")
     except Exception as e:
         print(f"[ResQGrid] Auto-seed check skipped: {e}")
+    async def _periodic_cleanup_loop():
+        while True:
+            try:
+                await asyncio.sleep(30)
+                def _run_cleanup():
+                    cdb = SessionLocal()
+                    try:
+                        AssignmentService.release_orphaned_reservations(cdb)
+                        idempotency_service.prune_expired(cdb)
+                    finally:
+                        cdb.close()
+                await run_in_threadpool(_run_cleanup)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                sanjivani_logger.warning(
+                    "periodic_cleanup_error",
+                    extra={"event": "periodic_cleanup_error", "exc_type": type(exc).__name__},
+                )
+
+    cleanup_task = asyncio.create_task(_periodic_cleanup_loop())
     print(f"[ResQGrid] FastAPI enterprise engine initialized. Connected to: {settings.DATABASE_URL}")
     yield
+    cleanup_task.cancel()
+    try:
+        await cleanup_task
+    except asyncio.CancelledError:
+        pass
     print("[ResQGrid] Server shutting down.")
 
 app = FastAPI(
