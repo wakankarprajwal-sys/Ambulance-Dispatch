@@ -1,7 +1,9 @@
 import json
 from typing import Optional, List, Dict, Any
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
+from app.database.session import begin_immediate
 from app.models.entities import (
     Ambulance, EmergencyRequest, Assignment, TripStatusHistory, Driver,
     HospitalFacility, EmergencyAuditLog, now_iso
@@ -23,61 +25,69 @@ class AssignmentService:
         distance_km: float = 0.0,
         assigned_by: str = "DISPATCHER"
     ) -> Dict[str, Any]:
-        # Lock ambulance row check
-        ambulance = db.query(Ambulance).filter(Ambulance.id == ambulance_id).with_for_update().first()
-        if not ambulance:
-            raise HTTPException(status_code=404, detail="Ambulance not found")
-        if ambulance.status != "AVAILABLE":
-            raise HTTPException(status_code=409, detail=f"Ambulance is {ambulance.status}, not AVAILABLE")
+        # Wrap check + atomic conditional claim inside BEGIN IMMEDIATE transaction
+        with begin_immediate(db):
+            # Atomic compare-and-swap prevents double-booking under SQLite concurrency
+            claim_result = db.execute(
+                text(
+                    "UPDATE ambulances SET status = 'ASSIGNED' "
+                    "WHERE id = :amb_id AND status = 'AVAILABLE'"
+                ),
+                {"amb_id": ambulance_id},
+            )
+            if claim_result.rowcount == 0:
+                exists = db.query(Ambulance.id, Ambulance.status).filter(Ambulance.id == ambulance_id).first()
+                if not exists:
+                    raise HTTPException(status_code=404, detail="Ambulance not found")
+                raise HTTPException(status_code=409, detail=f"Ambulance is {exists.status}, not AVAILABLE")
 
-        emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == request_id).with_for_update().first()
-        if not emergency:
-            raise HTTPException(status_code=404, detail="Emergency request not found")
-        if emergency.status not in ("AWAITING_DISPATCH", "PENDING"):
-            raise HTTPException(status_code=400, detail=f"Request is in state '{emergency.status}', cannot assign")
+            ambulance = db.query(Ambulance).filter(Ambulance.id == ambulance_id).first()
+            emergency = db.query(EmergencyRequest).filter(EmergencyRequest.id == request_id).first()
+            if not emergency:
+                raise HTTPException(status_code=404, detail="Emergency request not found")
+            if emergency.status not in ("AWAITING_DISPATCH", "PENDING"):
+                raise HTTPException(status_code=400, detail=f"Request is in state '{emergency.status}', cannot assign")
 
-        driver_id = ambulance.driver.id if ambulance.driver else None
+            driver_id = ambulance.driver.id if ambulance.driver else None
 
-        # Create Assignment record
-        assignment = Assignment(
-            request_id=request_id,
-            ambulance_id=ambulance_id,
-            driver_id=driver_id,
-            hospital_id=hospital_id,
-            eta_minutes=eta_minutes,
-            distance_km=distance_km,
-            route_path=json.dumps(route_path or []),
-            assigned_at=now_iso()
-        )
-        db.add(assignment)
+            # Create Assignment record
+            assignment = Assignment(
+                request_id=request_id,
+                ambulance_id=ambulance_id,
+                driver_id=driver_id,
+                hospital_id=hospital_id,
+                eta_minutes=eta_minutes,
+                distance_km=distance_km,
+                route_path=json.dumps(route_path or []),
+                assigned_at=now_iso()
+            )
+            db.add(assignment)
 
-        # Update Ambulance & Driver status
-        ambulance.status = "ASSIGNED"
-        if ambulance.driver:
-            ambulance.driver.status = "ON_DUTY"
+            # Update Driver status
+            if ambulance.driver:
+                ambulance.driver.status = "ON_DUTY"
 
-        # Update Emergency status
-        emergency.status = "ASSIGNED"
-        emergency.assigned_ambulance_id = ambulance_id
-        emergency.assigned_hospital_id = hospital_id
-        emergency.assigned_at = now_iso()
+            # Update Emergency status
+            emergency.status = "ASSIGNED"
+            emergency.assigned_ambulance_id = ambulance_id
+            emergency.assigned_hospital_id = hospital_id
+            emergency.assigned_at = now_iso()
 
-        # Log history
-        history = TripStatusHistory(
-            emergency_id=emergency.emergency_id,
-            request_id=emergency.id,
-            status="ASSIGNED",
-            note=f"Ambulance {ambulance.ambulance_id} dispatched.",
-            updated_by=assigned_by,
-            timestamp=now_iso()
-        )
-        db.add(history)
+            # Log history
+            history = TripStatusHistory(
+                emergency_id=emergency.emergency_id,
+                request_id=emergency.id,
+                status="ASSIGNED",
+                note=f"Ambulance {ambulance.ambulance_id} dispatched.",
+                updated_by=assigned_by,
+                timestamp=now_iso()
+            )
+            db.add(history)
 
-        # Reserve 1 ER/ICU bed at destination hospital if assigned
-        if hospital_id:
-            AssignmentService.lock_hospital_bed(db, emergency.emergency_id, hospital_id, assigned_by)
+            # Reserve 1 ER/ICU bed at destination hospital if assigned
+            if hospital_id:
+                AssignmentService.lock_hospital_bed(db, emergency.emergency_id, hospital_id, assigned_by)
 
-        db.commit()
         db.refresh(emergency)
         return {
             "success": True,
@@ -87,6 +97,44 @@ class AssignmentService:
             "ambulance_code": ambulance.ambulance_id,
             "status": emergency.status
         }
+
+    @staticmethod
+    def claim_fastest_available(
+        db: Session,
+        request_id: int,
+        candidates: List[Dict[str, Any]],
+        hospital_id: Optional[int] = None,
+        assigned_by: str = "AUTO_DISPATCH",
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Atomically attempts to claim the fastest-ETA ambulance from ranked
+        Reverse Dijkstra candidates. Retries with the next-best candidate
+        whenever rowcount == 0 (lost race to another concurrent request).
+        """
+        for cand in candidates:
+            amb_id = cand["ambulance_id"]
+            try:
+                res = AssignmentService.assign_ambulance(
+                    db=db,
+                    request_id=request_id,
+                    ambulance_id=amb_id,
+                    hospital_id=hospital_id,
+                    route_path=cand.get("route_path") or [],
+                    eta_minutes=cand.get("eta_minutes", 0.0),
+                    distance_km=cand.get("distance_km", 0.0),
+                    assigned_by=assigned_by,
+                )
+                res["eta_sec"] = cand.get("eta_sec", 0.0)
+                res["eta_minutes"] = cand.get("eta_minutes", 0.0)
+                res["distance_km"] = cand.get("distance_km", 0.0)
+                res["route_path"] = cand.get("route_path", [])
+                return res
+            except HTTPException as exc:
+                if exc.status_code == 409:
+                    # Another concurrent request claimed this ambulance first — retry next candidate
+                    continue
+                raise
+        return None
 
     @staticmethod
     def lock_hospital_bed(db: Session, emergency_id: str, hospital_id: int, performed_by: str = "SYSTEM") -> Optional[str]:

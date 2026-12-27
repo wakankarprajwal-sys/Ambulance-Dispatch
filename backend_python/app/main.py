@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
-from app.database.session import engine, Base
+from app.database.session import engine, Base, init_sqlite_wal
+from app.services.routing_service import routing_graph
 from app.websocket.connection_manager import ws_manager
 
 # Import API sub-routers
@@ -22,6 +23,9 @@ async def lifespan(app: FastAPI):
     # Ensure data dir and tables exist
     os.makedirs(os.path.join(os.path.dirname(__file__), "../../data"), exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    wal_info = init_sqlite_wal()
+    print(f"[ResQGrid] SQLite concurrency config: {wal_info}")
+    print(f"[ResQGrid] Pune road graph loaded in memory: {len(routing_graph.nodes)} nodes")
     try:
         from database import Database
         from seeder import seed_database

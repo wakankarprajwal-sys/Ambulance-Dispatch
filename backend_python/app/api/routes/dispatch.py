@@ -1,5 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from app.database.session import get_db
 from app.models.entities import EmergencyRequest, Ambulance, Hospital
@@ -13,6 +14,69 @@ from app.websocket.connection_manager import ws_manager
 from app.core.dependencies import require_staff, get_current_user
 
 router = APIRouter(prefix="/dispatch", tags=["Dispatch & Routing"])
+
+@router.get("/fastest-ambulance")
+async def fastest_ambulance(
+    patient_node: Optional[str] = Query(None),
+    lat: Optional[float] = Query(None),
+    lng: Optional[float] = Query(None),
+    green_corridor: bool = Query(False),
+    top_k: int = Query(3, ge=1, le=10),
+    db: Session = Depends(get_db),
+):
+    """
+    Non-blocking Reverse Dijkstra endpoint.
+    Offloads CPU-bound routing to a threadpool so concurrent requests never stall the event loop.
+    """
+    def _compute():
+        target = patient_node
+        if not target:
+            if lat is not None and lng is not None:
+                target = routing_graph.find_nearest_node(lat, lng)
+            else:
+                target = "N01"
+
+        available = db.query(Ambulance).filter(Ambulance.status == "AVAILABLE").all()
+        if not available:
+            return target, []
+
+        node_to_ambs = {}
+        for amb in available:
+            node = amb.current_node or routing_graph.find_nearest_node(amb.current_lat, amb.current_lng)
+            node_to_ambs.setdefault(node, []).append(amb)
+
+        matches = routing_graph.reverse_dijkstra_top_k(
+            patient_node=target,
+            ambulance_nodes=node_to_ambs,
+            k=top_k,
+            green_corridor=green_corridor,
+        )
+        return target, [
+            {
+                "ambulance_id": m.ambulance.id,
+                "ambulance_code": m.ambulance.ambulance_id,
+                "type": m.ambulance.type,
+                "current_node": m.node_id,
+                "eta_sec": round(m.eta_sec, 1),
+                "eta_minutes": round(m.eta_sec / 60.0, 1),
+                "distance_km": round(m.distance_km, 2),
+                "route_path": m.path,
+                "green_corridor": green_corridor,
+            }
+            for m in matches
+        ]
+
+    target_node, results = await run_in_threadpool(_compute)
+    return {
+        "success": True,
+        "message": f"Found {len(results)} fastest available ambulances",
+        "data": {
+            "patient_node": target_node,
+            "green_corridor": green_corridor,
+            "candidates": results,
+        },
+    }
+
 
 @router.get("/recommend/{req_id}")
 def get_recommendation(
