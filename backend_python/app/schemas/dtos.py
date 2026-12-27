@@ -81,6 +81,8 @@ class AssignRequest(BaseModel):
     etaMinutes: Optional[float] = None
     distance_km: Optional[float] = None
     distanceKm: Optional[float] = None
+    green_corridor: bool = False
+    require_icu: Optional[bool] = False
 
 # ── Ambulance & Driver Schemas ───────────────────────────────────────────────
 class AmbulanceStatusRequest(BaseModel):

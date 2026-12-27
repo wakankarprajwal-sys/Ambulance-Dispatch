@@ -27,12 +27,14 @@ class HospitalService:
         db: Session,
         emergency: EmergencyRequest,
         patient_lat: Optional[float] = None,
-        patient_lng: Optional[float] = None
+        patient_lng: Optional[float] = None,
+        green_corridor: bool = False,
+        require_icu: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Ranks all verified emergency-capable hospitals for a patient.
         Considers:
-          - Travel time / distance from patient to hospital
+          - Travel time / distance from patient to hospital (via A* with Haversine heuristic)
           - Relevant specialty matching (Cardiac, Pediatric/Neonatal, Trauma, etc.)
           - Available bed counts in Emergency Ward and ICU
           - Critical capacity thresholds (prevents sending patients to full ERs)
@@ -53,24 +55,7 @@ class HospitalService:
         speed_kmh = 35.0  # Patient-to-hospital ambulance transport speed in Pune traffic
 
         for hosp in hospitals:
-            h_node = hosp.node_id or self.graph.find_nearest_node(hosp.latitude, hosp.longitude)
-
-            # Dijkstra shortest path from patient node to hospital node
-            route_res = self.graph.dijkstra(p_node, h_node)
-            if route_res.found:
-                dist_km = route_res.total_distance_km
-                eta_min = route_res.total_travel_time
-                route_path = route_res.path
-            elif p_node == h_node:
-                dist_km = self.graph.haversine_distance(p_lat, p_lng, hosp.latitude, hosp.longitude)
-                eta_min = max(2.0, (dist_km / speed_kmh) * 60.0)
-                route_path = [h_node]
-            else:
-                dist_km = self.graph.haversine_distance(p_lat, p_lng, hosp.latitude, hosp.longitude)
-                eta_min = (dist_km / speed_kmh) * 60.0
-                route_path = [p_node, h_node]
-
-            # Parse Bed Availability from hospital facilities
+            # Parse Bed Availability from hospital facilities first (for ICU/bed eligibility)
             total_avail_beds = 0
             icu_avail_beds = 0
             er_avail_beds = 0
@@ -90,6 +75,26 @@ class HospitalService:
                     icu_avail_beds += avail
                 if "EMERGENCY" in fname.upper() or "ER" in fname.upper() or "CASUALTY" in fname.upper():
                     er_avail_beds += avail
+
+            if require_icu and icu_avail_beds <= 0:
+                continue
+
+            h_node = hosp.node_id or self.graph.find_nearest_node(hosp.latitude, hosp.longitude)
+
+            # A* search from patient node to hospital node with admissible Haversine time heuristic
+            route_res = self.graph.astar(p_node, h_node, green_corridor=green_corridor)
+            if route_res.found:
+                dist_km = route_res.total_distance_km
+                eta_min = route_res.total_travel_time
+                route_path = route_res.path
+            elif p_node == h_node:
+                dist_km = self.graph.haversine_distance(p_lat, p_lng, hosp.latitude, hosp.longitude)
+                eta_min = max(2.0, (dist_km / speed_kmh) * 60.0)
+                route_path = [h_node]
+            else:
+                dist_km = self.graph.haversine_distance(p_lat, p_lng, hosp.latitude, hosp.longitude)
+                eta_min = (dist_km / speed_kmh) * 60.0
+                route_path = [p_node, h_node]
 
             # -------------------------------------------------------------
             # Multi-Factor Scoring Algorithm

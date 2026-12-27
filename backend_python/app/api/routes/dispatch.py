@@ -17,6 +17,8 @@ router = APIRouter(prefix="/dispatch", tags=["Dispatch & Routing"])
 @router.get("/recommend/{req_id}")
 def get_recommendation(
     req_id: str,
+    green_corridor: bool = Query(False, description="Set signal_delay_sec=0 along active ambulance path"),
+    require_icu: bool = Query(False, description="Filter hospital recommendations to confirmed ICU availability"),
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
@@ -26,8 +28,10 @@ def get_recommendation(
     if not e:
         raise HTTPException(status_code=404, detail="Emergency request not found")
 
-    candidates = dispatch_service.recommend_ambulances(db, e)
-    hospital_candidates = hospital_service.recommend_hospitals(db, e)
+    candidates = dispatch_service.recommend_ambulances(db, e, green_corridor=green_corridor, top_k=3)
+    hospital_candidates = hospital_service.recommend_hospitals(
+        db, e, green_corridor=green_corridor, require_icu=require_icu
+    )
     top_hospital = hospital_candidates[0] if hospital_candidates else None
     top_amb = candidates[0] if candidates else None
 
@@ -39,14 +43,18 @@ def get_recommendation(
             "emergency_id": e.emergency_id,
             "severity": e.severity,
             "target_node": e.nearest_node,
+            "green_corridor": green_corridor,
+            "require_icu": require_icu,
             "ambulanceId": top_amb["ambulanceId"] if top_amb else None,
             "ambulanceType": top_amb["type"] if top_amb else None,
             "driverName": top_amb["driverName"] if top_amb else None,
             "distanceKm": top_amb["distanceKm"] if top_amb else 0,
             "etaMinutes": top_amb["etaMinutes"] if top_amb else 0,
+            "eta_sec": top_amb["eta_sec"] if top_amb else 0,
             "routePath": top_amb["routePath"] if top_amb else [],
             "reason": (
-                f"Nearest {top_amb['type']} unit ({top_amb['distanceKm']} km, ~{top_amb['etaMinutes']} min)"
+                f"Fastest {top_amb['type']} unit ({top_amb['distanceKm']} km, ~{top_amb['etaMinutes']} min"
+                f"{', green corridor' if green_corridor else ''})"
                 if top_amb else "No available units"
             ),
             "candidates": candidates,
@@ -166,12 +174,13 @@ def reassign_ambulance(
 def get_dijkstra_route(
     frm: Optional[str] = Query(None, alias="from"),
     to: Optional[str] = Query(None),
+    green_corridor: bool = Query(False),
     user: dict = Depends(get_current_user)
 ):
     if not frm or not to:
         raise HTTPException(status_code=400, detail="Missing 'from' or 'to' node id")
 
-    res = routing_graph.dijkstra(frm, to)
+    res = routing_graph.dijkstra(frm, to, green_corridor=green_corridor)
     if not res.found:
         raise HTTPException(status_code=404, detail=f"No route found between {frm} and {to}")
 
@@ -183,7 +192,9 @@ def get_dijkstra_route(
             "to": to,
             "path": res.path,
             "distance_km": round(res.total_distance_km, 2),
-            "eta_minutes": round(res.total_travel_time, 1)
+            "eta_sec": round(res.total_eta_sec, 1),
+            "eta_minutes": round(res.total_travel_time, 1),
+            "green_corridor": green_corridor,
         }
     }
 
@@ -218,12 +229,14 @@ def suggest_staging(
 @router.get("/recommend-hospital/{req_id}")
 def get_hospital_recommendation(
     req_id: str,
+    green_corridor: bool = Query(False),
+    require_icu: bool = Query(False),
     user: dict = Depends(require_staff),
     db: Session = Depends(get_db)
 ):
     """
     Returns multi-factor ranked hospitals for an emergency based on:
-    - Transport ETA from patient coordinates
+    - Transport ETA from patient coordinates (via A* with Haversine heuristic)
     - Live ICU & Emergency Ward bed availability
     - Emergency classification and specialized trauma/cardiac/NICU equipment
     """
@@ -233,7 +246,9 @@ def get_hospital_recommendation(
     if not e:
         raise HTTPException(status_code=404, detail="Emergency request not found")
 
-    hospital_candidates = hospital_service.recommend_hospitals(db, e)
+    hospital_candidates = hospital_service.recommend_hospitals(
+        db, e, green_corridor=green_corridor, require_icu=require_icu
+    )
     top_hospital = hospital_candidates[0] if hospital_candidates else None
 
     return {
@@ -243,6 +258,8 @@ def get_hospital_recommendation(
             "emergency_id": e.emergency_id,
             "emergency_type": e.emergency_type,
             "severity": e.severity,
+            "green_corridor": green_corridor,
+            "require_icu": require_icu,
             "recommended_hospital": top_hospital,
             "hospitals": hospital_candidates
         }
