@@ -20,57 +20,29 @@ import { getHospitalBedSummary } from './hospitalData';
 import type { TrafficSegment } from './trafficRoutingService';
 import { useTheme } from './ThemeContext';
 
-const STYLE_LIGHT: maplibregl.StyleSpecification = {
+const OSM_RASTER_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    'carto-voyager': {
+    osm: {
       type: 'raster',
-      tiles: [
-        'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-        'https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
-      ],
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256,
-      attribution: '© OpenStreetMap contributors © CARTO',
+      attribution: '© OpenStreetMap contributors',
     },
   },
   layers: [
     {
-      id: 'carto-voyager-layer',
+      id: 'osm-layer',
       type: 'raster',
-      source: 'carto-voyager',
+      source: 'osm',
       minzoom: 0,
-      maxzoom: 20,
+      maxzoom: 19,
     },
   ],
 };
 
-const STYLE_DARK: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    'carto-dark': {
-      type: 'raster',
-      tiles: [
-        'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-        'https://d.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}@2x.png',
-      ],
-      tileSize: 256,
-      attribution: '© OpenStreetMap contributors © CARTO',
-    },
-  },
-  layers: [
-    {
-      id: 'carto-dark-layer',
-      type: 'raster',
-      source: 'carto-dark',
-      minzoom: 0,
-      maxzoom: 20,
-    },
-  ],
-};
+const STYLE_LIGHT = OSM_RASTER_STYLE;
+const STYLE_DARK = OSM_RASTER_STYLE;
 
 /** Kept as a no-op export for compatibility with callers that pre-warm the map API. */
 export function preloadMapsAPI(): void {
