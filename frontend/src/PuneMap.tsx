@@ -202,34 +202,17 @@ function ambulanceColor(amb: any, isSelected: boolean): string {
 // ---------------------------------------------------------------------------
 function makeAmbulanceMarkerSvg(color: string, dim: number, pulse: boolean, isSelected: boolean): string {
   const c = dim / 2;
-  const r = dim * 0.34;
+  const r = dim * 0.32;
   const pulseEl = pulse || isSelected
-    ? `<circle cx="${c}" cy="${c}" r="${r + 2}" fill="${color}" opacity="0.4">
-        <animate attributeName="r" from="${r + 1}" to="${dim * 0.49}" dur="1.5s" repeatCount="indefinite"/>
-        <animate attributeName="opacity" from="0.55" to="0" dur="1.5s" repeatCount="indefinite"/>
+    ? `<circle cx="${c}" cy="${c}" r="${r + 1}" fill="${color}" opacity="0.35">
+        <animate attributeName="r" from="${r}" to="${dim * 0.48}" dur="1.6s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" from="0.5" to="0" dur="1.6s" repeatCount="indefinite"/>
        </circle>`
     : '';
-  const ringStroke = isSelected ? '#e0f2fe' : '#ffffff';
-  const ringWidth = isSelected ? 2.8 : 2;
-  const scale = (r * 1.55) / 28;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${dim}" height="${dim}" viewBox="0 0 ${dim} ${dim}">
     ${pulseEl}
-    <circle cx="${c}" cy="${c + 1}" r="${r + 0.5}" fill="rgba(0,0,0,0.42)"/>
-    <circle cx="${c}" cy="${c}" r="${r}" fill="${color}" stroke="${ringStroke}" stroke-width="${ringWidth}"/>
-    <g transform="translate(${c}, ${c + 0.5}) scale(${scale.toFixed(3)}) translate(-14, -14)">
-      <!-- Roof siren -->
-      <rect x="13" y="4.5" width="4" height="2.4" rx="1" fill="#fef08a"/>
-      <!-- Ambulance van body -->
-      <path d="M 3 19 L 3 9 Q 3 7.2 5 7.2 L 17.5 7.2 L 21.8 11.4 L 24.4 12.2 Q 25.5 12.7 25.5 14.3 L 25.5 19 Z" fill="#ffffff"/>
-      <!-- Windshield -->
-      <path d="M 18.2 8.9 L 21.2 11.8 L 18.2 11.8 Z" fill="#0f172a"/>
-      <!-- Medical cross -->
-      <rect x="9.3" y="9.8" width="2.4" height="6.8" rx="0.6" fill="${color}"/>
-      <rect x="7.1" y="12" width="6.8" height="2.4" rx="0.6" fill="${color}"/>
-      <!-- Wheels -->
-      <circle cx="8.2" cy="19.3" r="2.7" fill="#0f172a" stroke="#e2e8f0" stroke-width="0.9"/>
-      <circle cx="20.4" cy="19.3" r="2.7" fill="#0f172a" stroke="#e2e8f0" stroke-width="0.9"/>
-    </g>
+    <circle cx="${c}" cy="${c}" r="${r}" fill="${color}" stroke="#ffffff" stroke-width="2"/>
+    <circle cx="${c}" cy="${c}" r="${r * 0.38}" fill="rgba(255,255,255,0.6)"/>
   </svg>`;
 }
 
@@ -752,7 +735,7 @@ export const PuneMap: React.FC<MapViewProps> = ({
       const color = ambulanceColor(amb, isSelected);
       const pulse = amb.status === 'TRANSPORTING' || amb.status === 'EN_ROUTE';
       const pos   = { lat: amb.current_lat, lng: amb.current_lng };
-      const dim   = isSelected ? 46 : pulse ? 42 : 34;
+      const dim   = isSelected ? 26 : pulse ? 22 : 20;
       const icon  = svgIcon(makeAmbulanceMarkerSvg(color, dim, pulse, isSelected), dim);
 
       if (ambMarkersRef.current.has(id)) {
