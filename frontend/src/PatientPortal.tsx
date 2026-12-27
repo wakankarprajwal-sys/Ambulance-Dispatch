@@ -381,6 +381,15 @@ export const PatientPortal: React.FC<{
         });
       }
     } catch (err: any) {
+      if (err?.status === 401) {
+        toast({
+          type: 'error',
+          title: 'Session Expired',
+          message: 'Please sign in again to send an SOS.',
+        });
+        onPatientLogout?.();
+        return;
+      }
       toast({
         type: 'error',
         title: 'Connection Error',
@@ -450,6 +459,15 @@ export const PatientPortal: React.FC<{
         });
       }
     } catch (err: any) {
+      if (err?.status === 401) {
+        toast({
+          type: 'error',
+          title: 'Session Expired',
+          message: 'Please sign in again to book an ambulance.',
+        });
+        onPatientLogout?.();
+        return;
+      }
       toast({
         type: 'error',
         title: 'Network Error',

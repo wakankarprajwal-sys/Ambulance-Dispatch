@@ -113,6 +113,21 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+function isJwtExpired(token?: string): boolean {
+  if (!token) return true;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false;
+    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+    if (typeof payload?.exp === 'number') {
+      return payload.exp * 1000 <= Date.now();
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export const App: React.FC = () => {
   const [activeRoute, setActiveRoute] = useState<'share-location' | 'dispatcher' | 'driver' | 'hospital' | 'patient'>(() =>
     detectActiveRoute()
@@ -121,7 +136,13 @@ export const App: React.FC = () => {
   const [patientAuth, setPatientAuth] = useState<{ token: string; user: any } | null>(() => {
     try {
       const saved = localStorage.getItem('sanjivani_patient_auth');
-      return saved ? JSON.parse(saved) : null;
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (!parsed?.token || isJwtExpired(parsed.token)) {
+        localStorage.removeItem('sanjivani_patient_auth');
+        return null;
+      }
+      return parsed;
     } catch {
       return null;
     }
@@ -148,7 +169,13 @@ export const App: React.FC = () => {
   const [hospitalAuth, setHospitalAuth] = useState<{ token: string; user: any } | null>(() => {
     try {
       const saved = localStorage.getItem('sanjivani_hospital_auth');
-      return saved ? JSON.parse(saved) : null;
+      if (!saved) return null;
+      const parsed = JSON.parse(saved);
+      if (!parsed?.token || isJwtExpired(parsed.token)) {
+        localStorage.removeItem('sanjivani_hospital_auth');
+        return null;
+      }
+      return parsed;
     } catch {
       return null;
     }

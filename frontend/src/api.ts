@@ -77,7 +77,11 @@ async function safeFetch(pathOrUrl: string, options: RequestInit = {}, timeoutMs
       } catch {
         // Not a JSON response
       }
-      const message = errPayload?.error || `HTTP ${response.status} (${response.statusText})`;
+      const message =
+        errPayload?.detail ||
+        errPayload?.error ||
+        errPayload?.message ||
+        `HTTP ${response.status}${response.statusText ? ` (${response.statusText})` : ''}`;
       const error = new Error(message);
       (error as any).status = response.status;
       (error as any).payload = errPayload;
