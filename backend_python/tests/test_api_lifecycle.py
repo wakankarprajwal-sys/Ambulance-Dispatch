@@ -8,7 +8,7 @@ async def test_health():
         res = await client.get("/api/health")
         assert res.status_code == 200
         data = res.json()
-        assert data["status"] == "healthy"
+        assert data["status"] in ("ok", "healthy")
 
 @pytest.mark.asyncio
 async def test_staff_login_and_stats():

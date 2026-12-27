@@ -1,13 +1,21 @@
 import os
+import time
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from app.core.config import settings
-from app.core.middleware import RateLimitMiddleware, TimeoutMiddleware
-from app.database.session import engine, Base, init_sqlite_wal
+from app.core.logging_config import configure_logging
+from app.core.middleware import RateLimitMiddleware, RequestLoggingMiddleware, TimeoutMiddleware
+from app.database.session import engine, Base, IS_SQLITE, SessionLocal, init_sqlite_wal
+from app.models.entities import Ambulance
 from app.services.routing_service import routing_graph
 from app.websocket.connection_manager import ws_manager
+
+APP_START_TIME = time.monotonic()
+configure_logging()
 
 # Import API sub-routers
 from app.api.routes.auth import router as auth_router
@@ -50,7 +58,7 @@ app = FastAPI(
 )
 
 # Middleware order (added last runs first / outermost):
-# CORSMiddleware -> RateLimitMiddleware -> TimeoutMiddleware -> Route Handler
+# RequestLoggingMiddleware -> CORSMiddleware -> RateLimitMiddleware -> TimeoutMiddleware -> Route Handler
 app.add_middleware(TimeoutMiddleware)
 app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
@@ -60,6 +68,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"]
 )
+app.add_middleware(RequestLoggingMiddleware)
 
 # Include all API route modules under /api
 api_prefix = settings.API_PREFIX
@@ -72,15 +81,65 @@ app.include_router(hospitals_router, prefix=api_prefix)
 app.include_router(sms_router, prefix=api_prefix)
 app.include_router(analytics_router, prefix=api_prefix)
 
-@app.get("/api/health")
-def health():
-    return {
-        "status": "healthy",
+def _build_health_payload() -> tuple[int, dict]:
+    db_ok = False
+    journal_mode = "unknown"
+    available_ambulances = 0
+
+    db = SessionLocal()
+    try:
+        db.execute(text("SELECT 1;"))
+        db_ok = True
+        if IS_SQLITE:
+            journal_mode = str(db.execute(text("PRAGMA journal_mode;")).scalar() or "").lower()
+        else:
+            journal_mode = "non-sqlite"
+        available_ambulances = db.query(Ambulance).filter(Ambulance.status == "AVAILABLE").count()
+    except Exception:
+        db_ok = False
+    finally:
+        db.close()
+
+    node_count = len(routing_graph.nodes)
+    edge_count = sum(len(edges) for edges in routing_graph.adj.values()) // 2
+    graph_ok = node_count > 0 and edge_count > 0
+    wal_ok = (not IS_SQLITE) or journal_mode == "wal"
+
+    healthy = db_ok and graph_ok and wal_ok
+    status_code = 200 if healthy else 503
+    payload = {
+        "status": "ok" if healthy else "degraded",
         "service": settings.PROJECT_NAME,
         "version": settings.VERSION,
         "timestamp": datetime.now(timezone.utc).isoformat(),
-        "database": "connected"
+        "database": "connected" if db_ok else "disconnected",
+        "database_detail": {
+            "connected": db_ok,
+            "journal_mode": journal_mode,
+            "wal_active": wal_ok,
+        },
+        "graph_loaded": {
+            "loaded": graph_ok,
+            "nodes": node_count,
+            "edges": edge_count,
+        },
+        "uptime_seconds": round(time.monotonic() - APP_START_TIME, 2),
+        "available_ambulances": available_ambulances,
+        "available_ambulances_note": "local_db_state",
     }
+    return status_code, payload
+
+
+@app.get("/health")
+def health_root():
+    code, payload = _build_health_payload()
+    return JSONResponse(status_code=code, content=payload)
+
+
+@app.get("/api/health")
+def health():
+    code, payload = _build_health_payload()
+    return JSONResponse(status_code=code, content=payload)
 
 # Real-time WebSocket connection endpoint
 @app.websocket("/ws/{channel}")

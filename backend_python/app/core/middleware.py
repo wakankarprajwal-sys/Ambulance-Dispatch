@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import math
 import time
+import uuid
 from collections import deque
 from threading import Lock
 from typing import Deque, Dict, Tuple
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import settings
+from app.core.logging_config import request_id_ctx, sanjivani_logger
 from app.core.security import decode_token
 
 STAFF_ROLES = {"STAFF", "DISPATCHER", "ADMIN", "DRIVER"}
@@ -96,10 +98,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     """
 
     async def dispatch(self, request: Request, call_next):
+        path = request.url.path
         if (
             not settings.RATE_LIMIT_ENABLED
             or request.method.upper() == "OPTIONS"
-            or not request.url.path.startswith("/api/")
+            or path in ("/health", "/api/health")
+            or not path.startswith("/api/")
         ):
             return await call_next(request)
 
@@ -160,6 +164,16 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
         try:
             return await asyncio.wait_for(call_next(request), timeout=timeout_sec)
         except asyncio.TimeoutError:
+            sanjivani_logger.warning(
+                "request_timeout",
+                extra={
+                    "event": "request_timeout",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "timeout_sec": timeout_sec,
+                    "client_ip": _get_client_ip(request),
+                },
+            )
             return JSONResponse(
                 status_code=504,
                 content={
@@ -172,3 +186,36 @@ class TimeoutMiddleware(BaseHTTPMiddleware):
                     "emergency_fallback": "112 / 108",
                 },
             )
+
+
+class RequestLoggingMiddleware(BaseHTTPMiddleware):
+    """
+    Attaches/forwards X-Request-ID and emits a single-line structured JSON
+    completion log containing method, path, status_code, duration_ms, client_ip.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        req_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
+        token = request_id_ctx.set(req_id)
+        t0 = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            response.headers["X-Request-ID"] = req_id
+            return response
+        finally:
+            duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            sanjivani_logger.info(
+                "http_request_completed",
+                extra={
+                    "event": "http_request",
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": status_code,
+                    "duration_ms": duration_ms,
+                    "client_ip": _get_client_ip(request),
+                    "request_id": req_id,
+                },
+            )
+            request_id_ctx.reset(token)

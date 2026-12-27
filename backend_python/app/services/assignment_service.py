@@ -3,6 +3,7 @@ from typing import Optional, List, Dict, Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
+from app.core.logging_config import sanjivani_logger
 from app.database.session import begin_immediate
 from app.models.entities import (
     Ambulance, EmergencyRequest, Assignment, TripStatusHistory, Driver,
@@ -89,6 +90,15 @@ class AssignmentService:
                 AssignmentService.lock_hospital_bed(db, emergency.emergency_id, hospital_id, assigned_by)
 
         db.refresh(emergency)
+        sanjivani_logger.info(
+            "ambulance_dispatched",
+            extra={
+                "event": "ambulance_dispatched",
+                "ambulance_id": ambulance.ambulance_id,
+                "eta_sec": round(float(eta_minutes or 0.0) * 60.0, 1),
+                "green_corridor": False,
+            },
+        )
         return {
             "success": True,
             "message": "Ambulance dispatched successfully",
@@ -131,9 +141,27 @@ class AssignmentService:
                 return res
             except HTTPException as exc:
                 if exc.status_code == 409:
+                    sanjivani_logger.info(
+                        "dispatch_retry",
+                        extra={
+                            "event": "dispatch_retry",
+                            "ambulance_id": cand.get("ambulance_code") or amb_id,
+                            "eta_sec": cand.get("eta_sec", 0.0),
+                            "green_corridor": bool(cand.get("green_corridor", False)),
+                        },
+                    )
                     # Another concurrent request claimed this ambulance first — retry next candidate
                     continue
                 raise
+        sanjivani_logger.warning(
+            "no_ambulance_available",
+            extra={
+                "event": "no_ambulance_available",
+                "ambulance_id": None,
+                "eta_sec": None,
+                "green_corridor": False,
+            },
+        )
         return None
 
     @staticmethod
